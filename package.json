@@ -1,0 +1,25 @@
+{
+  "name": "dxt360-orbital",
+  "version": "0.1.0",
+  "private": true,
+  "description": "DXT360 analytics in the Orbital design language: a lightweight local prototype backed by the DXT360 data API and OpenRouter.",
+  "type": "module",
+  "engines": {
+    "node": ">=22.13"
+  },
+  "scripts": {
+    "setup": "node scripts/setup.mjs",
+    "start": "node --max-old-space-size=4096 src/server/index.mjs",
+    "dev": "node --watch-path=src --watch-path=public src/server/index.mjs",
+    "mock": "node scripts/mock-dxt360.mjs",
+    "dev:mock": "node scripts/dev-mock.mjs",
+    "test": "node --test --test-reporter=spec \"test/*.test.mjs\"",
+    "audit:secrets": "node scripts/check-secrets.mjs"
+  },
+  "dependencies": {
+    "d3": "7.9.2",
+    "d3-cloud": "2.0.1",
+    "htm": "3.1.1",
+    "preact": "10.29.8"
+  }
+}

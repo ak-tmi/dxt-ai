@@ -1,0 +1,10 @@
+node_modules/
+# Secrets and local state never go into git
+.env
+.env.*
+!.env.example
+data/
+*.db
+*.db-*
+*.log
+.DS_Store

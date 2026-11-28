@@ -1,0 +1,93 @@
+// Non-secret settings: environment first, then data/settings.json (written by `npm run setup`), then defaults.
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+export const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
+export const DATA_DIR = path.join(ROOT, 'data');
+const SETTINGS_FILE = path.join(DATA_DIR, 'settings.json');
+
+export const MODELS = [
+  { id: 'anthropic/claude-opus-5.5', label: 'Claude Opus 5.5 (default, best quality)' },
+  { id: 'anthropic/claude-sonnet-5.5', label: 'Claude Sonnet 5.5 (faster, half the price)' },
+  { id: 'anthropic/claude-haiku-5.5', label: 'Claude Haiku 5.5 (cheapest, simple tasks)' },
+];
+
+export function readSettings() {
+  try { return JSON.parse(fs.readFileSync(SETTINGS_FILE, 'utf8')); } catch { return {}; }
+}
+
+export function writeSettings(patch) {
+  fs.mkdirSync(DATA_DIR, { recursive: true, mode: 0o700 });
+  const next = { ...readSettings(), ...patch };
+  fs.writeFileSync(SETTINGS_FILE, JSON.stringify(next, null, 2) + '\n', { mode: 0o600 });
+  return next;
+}
+
+const int = (v, d, min, max) => { const n = Number.parseInt(v, 10); return Number.isFinite(n) ? Math.min(max, Math.max(min, n)) : d; };
+
+export function loadConfig(env = process.env) {
+  const s = readSettings();
+  const model = env.OPENROUTER_MODEL || s.model || MODELS[0].id;
+  return {
+    host: env.HOST || '127.0.0.1',
+    port: int(env.PORT, 5360, 1, 65535),
+    accessToken: env.APP_ACCESS_TOKEN || '',
+    dxtBaseUrl: env.DXT360_BASE_URL || 'https://apigw.dxt360.app/client-sonar',
+    openrouterBaseUrl: env.OPENROUTER_BASE_URL || 'https://openrouter.ai/api/v1',
+    model,
+    allowedModels: [...new Set([model, ...MODELS.map((m) => m.id)])],
+    // Short, structured AI tasks (peak paragraphs, the dashboard builder) use a cheaper, faster model.
+    fastModel: env.OPENROUTER_FAST_MODEL || s.fastModel || 'anthropic/claude-haiku-5.5',
+    // Summaries and agent Q&A can use a different model per interface language. Thai runs on Gemma 4 31B
+    // (tested for Thai quality; about a twelfth of the main model's cost). Format: "TH=model,ID=model".
+    langModels: Object.fromEntries((env.OPENROUTER_LANG_MODELS ?? s.langModels ?? 'TH=google/gemma-4-31b-it').split(',').map((x) => x.trim().split('=')).filter((x) => x.length === 2 && /^[A-Z]{2}$/.test(x[0]) && /^[\w.-]+\/[\w.:-]+$/.test(x[1]))),
+    tz: env.APP_TZ || s.tz || 'Asia/Jakarta',
+    // Shown in the header. The DXT360 data API gives a client number but no account name, so it is set here
+    // or in Setup.
+    accountName: String(env.ACCOUNT_NAME || s.accountName || '').slice(0, 60),
+    // Sign-in for the app's pages: one shared account. Until LOGIN_USER and LOGIN_PASSWORD are set, the built-in
+    // preview credentials below are used and the login page shows them. LOGIN=0 switches sign-in off.
+    loginEnabled: env.LOGIN !== '0',
+    loginUser: env.LOGIN_USER || 'demo',
+    loginPassword: env.LOGIN_PASSWORD || 'demopreview',
+    loginPreview: !env.LOGIN_USER && !env.LOGIN_PASSWORD,
+    sessionDays: int(env.SESSION_DAYS, 7, 1, 90),
+    cacheTtlMs: int(env.CACHE_TTL_SECONDS, 120, 10, 3600) * 1000,
+    retentionDays: 30,
+    demo: env.DEMO_MODE === '1',
+    // AI tagging (entities and image objects): a per-post cost, so it has its own spend cap, kept apart from the
+    // user-facing AI allowance. Off-switch, cap and window can be changed in Setup.
+    tagModel: env.TAG_MODEL || s.tagModel || 'google/gemma-4-31b-it',
+    tagEnabled: (env.TAG_ENABLED ?? '1') !== '0',
+    tagBudgetUsd: Math.min(10000, Math.max(0, Number(env.TAG_BUDGET_USD ?? 1))),
+    tagWindow: ['today', '7d', '30d'].includes(env.TAG_WINDOW) ? env.TAG_WINDOW : 'today',
+    // Video: a speech-capable model writes down what is said (it reads YouTube links itself; X video files are
+    // sent to it), then a text model summarises the transcript. On demand this counts against the AI allowance;
+    // automatic summaries of listed news programmes have their own spend cap and are off until switched on.
+    speechModel: env.SPEECH_MODEL || s.speechModel || 'google/gemini-3.5-flash-lite',
+    videoSummaryModel: env.VIDEO_SUMMARY_MODEL || s.videoSummaryModel || env.TAG_MODEL || 'google/gemma-4-31b-it',
+    videoAuto: env.VIDEO_AUTO === '1',
+    videoBudgetUsd: Math.min(10000, Math.max(0, Number(env.VIDEO_BUDGET_USD ?? 1))),
+    videoMaxFileMb: int(env.VIDEO_MAX_FILE_MB, 18, 1, 40),
+    // Lemon8: public hashtag and keyword pages, read politely (a few pages per run, a pause between requests).
+    // Off until switched on in Setup.
+    lemon8Enabled: env.LEMON8_ENABLED === '1',
+    lemon8Regions: (env.LEMON8_REGIONS ?? 'th').split(',').map((x) => x.trim().toLowerCase()).filter((x) => /^[a-z]{2}$/.test(x)).slice(0, 4),
+    lemon8IntervalMin: int(env.LEMON8_INTERVAL_MIN, 360, 30, 1440),
+    lemon8BaseUrl: env.LEMON8_BASE_URL || 'https://www.lemon8-app.com',
+    // Plan quota: messages held and active campaigns. Deleting posts or removing a campaign returns quota.
+    // Defaults follow the CMU TOR minimums; both can be changed in Setup.
+    quotaMessages: Math.max(1000, Number(env.QUOTA_MESSAGES) || 2_400_000),
+    quotaCampaigns: Math.max(1, Number(env.QUOTA_CAMPAIGNS) || 50),
+    // AI spend allowance in USD; usage is counted down from it. Can be changed in the app.
+    aiBudgetUsd: Math.min(10000, Math.max(0.5, Number(env.AI_BUDGET_USD) || 10)),
+    // Brand roles by campaign name until someone sets them in the app: the user's own brand and its competitors.
+    brandOwn: env.BRAND_OWN ?? 'BYD',
+    brandCompetitors: (env.BRAND_COMPETITORS ?? 'AION Y,Chery,Wuling,Xpeng').split(',').map((x) => x.trim()).filter(Boolean),
+  };
+}
+
+export function isLoopback(host) {
+  return host === '127.0.0.1' || host === '::1' || host === 'localhost';
+}

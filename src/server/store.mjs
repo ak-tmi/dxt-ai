@@ -1,0 +1,419 @@
+// Local state the DXT360 API does not hold for us: excluded accounts, deleted posts, export and report history.
+// Uses Node's built-in SQLite (no dependency). The interface is small so it can move to Postgres later.
+import { DatabaseSync } from 'node:sqlite';
+import fs from 'node:fs';
+import path from 'node:path';
+import crypto from 'node:crypto';
+import zlib from 'node:zlib';
+
+// Mentions are stored split in two: a compact record (every field, text cut to a preview) that the app keeps in
+// memory and slices per period, and the full text, which stays in SQLite and is read only for search, exports
+// and an opened post. The raw API item is kept compressed so a mapping change can be re-applied locally.
+export const PREVIEW = 600;
+const lite = (m) => ({ ...m, text: (m.text || '').length > PREVIEW ? m.text.slice(0, PREVIEW) : (m.text || ''), textLen: (m.text || '').length });
+const searchTitle = (m) => (m.title || '').toLowerCase();
+// A video's length as the speech model reported it, or the time of the last spoken line when that is later (the
+// model's own figure is sometimes short of what it transcribed).
+const secs = (t) => { const p = String(t || '').split(':').map(Number); return p.some((x) => !Number.isFinite(x)) ? 0 : p.length === 3 ? p[0] * 3600 + p[1] * 60 + p[2] : p[0] * 60 + (p[1] || 0); };
+export function videoLength(length, transcript) {
+  const all = [...String(transcript || '').matchAll(/^\[(\d{2,3}:\d{2})\]/gm)];
+  const last = all.length ? all[all.length - 1][1] : null;
+  return last && secs(last) > secs(length) ? last : length || last || null;
+}
+const searchAuthor = (m) => `${m.author || ''} ${m.handle || ''}`.toLowerCase();
+
+export function openStore(file, { retentionDays = 30, now = () => Date.now() } = {}) {
+  if (file !== ':memory:') fs.mkdirSync(path.dirname(file), { recursive: true, mode: 0o700 });
+  const db = new DatabaseSync(file);
+  db.exec(`
+    PRAGMA journal_mode = WAL;
+    CREATE TABLE IF NOT EXISTS excluded (
+      key TEXT PRIMARY KEY, channel_id INTEGER NOT NULL, author TEXT NOT NULL, handle TEXT,
+      reason TEXT, flagged_mention TEXT, created_at INTEGER NOT NULL);
+    CREATE TABLE IF NOT EXISTS deleted (
+      id TEXT PRIMARY KEY, channel_id INTEGER NOT NULL, author TEXT NOT NULL, snapshot TEXT NOT NULL,
+      reason TEXT, created_at INTEGER NOT NULL);
+    CREATE TABLE IF NOT EXISTS exports (
+      id TEXT PRIMARY KEY, name TEXT NOT NULL, params TEXT NOT NULL, rows INTEGER NOT NULL, created_at INTEGER NOT NULL);
+    CREATE TABLE IF NOT EXISTS mentions (id TEXT PRIMARY KEY, ts INTEGER NOT NULL, data TEXT NOT NULL);
+    CREATE INDEX IF NOT EXISTS mentions_ts ON mentions(ts);
+    CREATE TABLE IF NOT EXISTS kv (k TEXT PRIMARY KEY, v TEXT);
+    CREATE TABLE IF NOT EXISTS reports (
+      id TEXT PRIMARY KEY, title TEXT NOT NULL, template TEXT NOT NULL, params TEXT NOT NULL,
+      body TEXT NOT NULL, model TEXT NOT NULL, created_at INTEGER NOT NULL);
+    CREATE TABLE IF NOT EXISTS ai_usage (
+      id INTEGER PRIMARY KEY AUTOINCREMENT, at INTEGER NOT NULL, action TEXT NOT NULL, label TEXT, model TEXT,
+      prompt_tokens INTEGER NOT NULL, completion_tokens INTEGER NOT NULL, cost_usd REAL NOT NULL, estimated INTEGER NOT NULL DEFAULT 0);
+    CREATE INDEX IF NOT EXISTS ai_usage_at ON ai_usage(at);
+    CREATE TABLE IF NOT EXISTS ai_summaries (
+      key TEXT PRIMARY KEY, kind TEXT NOT NULL, params TEXT NOT NULL, body TEXT NOT NULL, created_at INTEGER NOT NULL);
+    CREATE TABLE IF NOT EXISTS api_keys (
+      id TEXT PRIMARY KEY, name TEXT NOT NULL, prefix TEXT NOT NULL, hash TEXT NOT NULL UNIQUE, campaign_ids TEXT,
+      created_at INTEGER NOT NULL, last_used_at INTEGER, revoked INTEGER NOT NULL DEFAULT 0);
+    CREATE TABLE IF NOT EXISTS webhooks (
+      id TEXT PRIMARY KEY, url TEXT NOT NULL, secret TEXT NOT NULL, events TEXT NOT NULL, campaign_ids TEXT,
+      active INTEGER NOT NULL DEFAULT 1, created_at INTEGER NOT NULL);
+    CREATE TABLE IF NOT EXISTS webhook_deliveries (
+      id INTEGER PRIMARY KEY AUTOINCREMENT, webhook_id TEXT NOT NULL, event TEXT NOT NULL, at INTEGER NOT NULL,
+      status INTEGER, ms INTEGER, attempt INTEGER NOT NULL, error TEXT);
+    CREATE TABLE IF NOT EXISTS tags (id TEXT PRIMARY KEY, ents TEXT, ents_at INTEGER, objs TEXT, objs_at INTEGER);
+    CREATE TABLE IF NOT EXISTS image_tags (url_hash TEXT PRIMARY KEY, labels TEXT NOT NULL, at INTEGER NOT NULL);
+    CREATE TABLE IF NOT EXISTS account_types (key TEXT PRIMARY KEY, type TEXT NOT NULL, source TEXT NOT NULL, at INTEGER NOT NULL);
+    CREATE TABLE IF NOT EXISTS video_transcripts (
+      key TEXT PRIMARY KEY, mention_id TEXT, kind TEXT NOT NULL, speech INTEGER NOT NULL, language TEXT, length TEXT,
+      transcript TEXT NOT NULL, partial INTEGER NOT NULL DEFAULT 0, model TEXT, cost REAL NOT NULL DEFAULT 0, error TEXT, at INTEGER NOT NULL);
+    CREATE TABLE IF NOT EXISTS video_summaries (
+      key TEXT NOT NULL, lang TEXT NOT NULL, body TEXT NOT NULL, model TEXT, cost REAL NOT NULL DEFAULT 0, at INTEGER NOT NULL,
+      PRIMARY KEY (key, lang));
+    CREATE TABLE IF NOT EXISTS dashboards (
+      id TEXT PRIMARY KEY, title TEXT NOT NULL, spec TEXT NOT NULL, created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL);
+  `);
+  // Unicode-aware lowercase for full-text search (SQLite's lower() only folds A-Z, missing letters like Đ or Ö).
+  const LOWER = typeof db.function === 'function' ? (db.function('ulower', { deterministic: true }, (x) => (x == null ? x : String(x).toLowerCase())), 'ulower') : 'lower';
+  // Columns added for the split storage; existing rows are converted once (see migrate below).
+  const cols = new Set(db.prepare('PRAGMA table_info(mentions)').all().map((c) => c.name));
+  for (const [c, type] of [['body', 'TEXT'], ['s_title', 'TEXT'], ['s_author', 'TEXT'], ['raw', 'BLOB']]) if (!cols.has(c)) db.exec(`ALTER TABLE mentions ADD COLUMN ${c} ${type}`);
+  {
+    const old = db.prepare('SELECT COUNT(*) n FROM mentions WHERE body IS NULL').get().n;
+    if (old) {
+      const sel = db.prepare('SELECT id, data FROM mentions WHERE body IS NULL LIMIT 2000');
+      const upd = db.prepare('UPDATE mentions SET data = ?, body = ?, s_title = ?, s_author = ? WHERE id = ?');
+      for (let rows = sel.all(); rows.length; rows = sel.all()) {
+        db.exec('BEGIN');
+        for (const r of rows) { const m = JSON.parse(r.data); upd.run(JSON.stringify(lite(m)), m.text || '', searchTitle(m), searchAuthor(m), r.id); }
+        db.exec('COMMIT');
+      }
+    }
+  }
+  const dayMs = 864e5;
+  const accountKey = (channelId, author) => `${channelId}:${String(author).trim().toLowerCase()}`;
+  // Deleted posts can be restored for `retentionDays`. After that the deletion becomes permanent: the snapshot is
+  // dropped and a small tombstone keeps the post hidden (and out of the quota) for as long as the mention itself
+  // can still be stored or re-read (mentions are kept 95 days), then the tombstone goes too.
+  const TOMBSTONE_DAYS = Math.max(retentionDays, 100);
+  const purge = () => {
+    db.prepare("UPDATE deleted SET snapshot = '{}', reason = 'permanently deleted' WHERE snapshot != '{}' AND created_at < ?").run(now() - retentionDays * dayMs);
+    db.prepare("DELETE FROM deleted WHERE snapshot = '{}' AND created_at < ?").run(now() - TOMBSTONE_DAYS * dayMs);
+  };
+
+  // In-memory index of compact records, newest first (items[i] has timestamp ts[i]); loaded on first use and
+  // then kept up to date by upsert and prune, so reading a period never re-reads or re-parses the database.
+  let mem = null;
+  let tagMem = null;
+  let typeMem = null;
+  // First position whose timestamp is older than `t` (binary search over the descending ts array).
+  const firstOlder = (arr, t) => { let lo = 0, hi = arr.length; while (lo < hi) { const mid = (lo + hi) >> 1; if (arr[mid] >= t) lo = mid + 1; else hi = mid; } return lo; };
+  function memLoad() {
+    if (!mem) {
+      // Built in full before it is published: if loading fails part-way, the next reader starts again instead of
+      // working from a half-built index (which showed posts twice once new ones arrived).
+      const items = [], ts = [], idx = new Map();
+      for (const r of q.all.iterate()) { const m = JSON.parse(r.data); items.push(m); ts.push(r.ts); idx.set(m.id, m); }
+      mem = { items, ts, idx };
+    }
+    return mem;
+  }
+  function memPut(m, t) {
+    if (!mem) return; // not loaded yet: it will read this row when it loads
+    const old = mem.idx.get(m.id);
+    if (old) {
+      // Find the old record among those with its timestamp (they sit together in the sorted arrays).
+      const ot = old.publishedAt ? Math.floor(Date.parse(old.publishedAt) / 1000) : 0;
+      for (let i = firstOlder(mem.ts, ot + 1); i < mem.items.length && mem.ts[i] >= ot; i++) if (mem.items[i] === old) { mem.items.splice(i, 1); mem.ts.splice(i, 1); break; }
+    }
+    const at = firstOlder(mem.ts, t);
+    mem.items.splice(at, 0, m); mem.ts.splice(at, 0, t); mem.idx.set(m.id, m);
+  }
+  const q = {
+    has: db.prepare('SELECT 1 FROM mentions WHERE id = ?'),
+    upsert: db.prepare(`INSERT INTO mentions (id, ts, data, body, s_title, s_author, raw) VALUES (?, ?, ?, ?, ?, ?, ?)
+      ON CONFLICT(id) DO UPDATE SET ts = excluded.ts, data = excluded.data, body = excluded.body, s_title = excluded.s_title, s_author = excluded.s_author, raw = COALESCE(excluded.raw, mentions.raw)`),
+    get: db.prepare('SELECT data, body FROM mentions WHERE id = ?'),
+    body: db.prepare('SELECT body FROM mentions WHERE id = ?'),
+    all: db.prepare('SELECT ts, data FROM mentions ORDER BY ts DESC'),
+    kvGet: db.prepare('SELECT v FROM kv WHERE k = ?'),
+    kvSet: db.prepare('INSERT INTO kv (k, v) VALUES (?, ?) ON CONFLICT(k) DO UPDATE SET v = excluded.v'),
+  };
+  return {
+    accountKey,
+    close: () => db.close(),
+
+    // ---- synced DXT360 mentions
+    hasMention: (id) => Boolean(q.has.get(id)),
+    upsertMention(m, raw = null) {
+      const ts = m.publishedAt ? Math.floor(Date.parse(m.publishedAt) / 1000) : 0;
+      const l = lite(m);
+      q.upsert.run(m.id, ts, JSON.stringify(l), m.text || '', searchTitle(m), searchAuthor(m), raw ? zlib.deflateRawSync(JSON.stringify(raw)) : null);
+      memPut(l, ts);
+    },
+    // The whole post, full text included (for an opened post, exclusions and deletions).
+    getMention(id) { const r = q.get.get(id); if (!r) return null; const m = JSON.parse(r.data); return { ...m, text: r.body ?? m.text }; },
+    fullText(id) { return q.body.get(id)?.body ?? null; },
+    // Compact records (text cut to a preview) from `ts` on, newest first, from memory: no database read.
+    mentionsSince(ts) { const mm = memLoad(); return mm.items.slice(0, firstOlder(mm.ts, ts)); },
+    // The newest compact records of one channel (for the Lemon8 list in Setup).
+    channelItems(channelId, limit = 30) { const out = []; for (const m of memLoad().items) if (m.channelId === channelId) { out.push(m); if (out.length >= limit) break; } return out; },
+    // ---- account types (person, media, org): decided by a person or by AI; everything else is guessed by rule
+    accountTypes() {
+      if (!typeMem) { typeMem = new Map(); for (const r of db.prepare('SELECT key, type, source FROM account_types').all()) typeMem.set(r.key, { type: r.type, source: r.source }); }
+      return typeMem;
+    },
+    // A person's choice is never overwritten by the AI.
+    setAccountType(key, type, source) {
+      const cur = this.accountTypes().get(key);
+      if (cur?.source === 'user' && source !== 'user') return false;
+      db.prepare('INSERT INTO account_types (key, type, source, at) VALUES (?, ?, ?, ?) ON CONFLICT(key) DO UPDATE SET type = excluded.type, source = excluded.source, at = excluded.at').run(key, type, source, now());
+      typeMem.set(key, { type, source });
+      return true;
+    },
+    clearAccountType(key) { db.prepare('DELETE FROM account_types WHERE key = ?').run(key); this.accountTypes().delete(key); },
+    // The raw API item kept for a mention (profile text and other fields the compact record leaves out).
+    rawOf(id) { const r = db.prepare('SELECT raw FROM mentions WHERE id = ?').get(id); if (!r?.raw) return null; try { return JSON.parse(zlib.inflateRawSync(r.raw).toString()); } catch { return null; } },
+    countChannel(channelId) { let n = 0; for (const m of memLoad().items) if (m.channelId === channelId) n++; return n; },
+    mentionCount() { return db.prepare('SELECT COUNT(*) AS n FROM mentions').get().n; },
+    pruneMentions(beforeTs) {
+      const n = db.prepare('DELETE FROM mentions WHERE ts < ?').run(beforeTs).changes;
+      if (n && mem) { const k = firstOlder(mem.ts, beforeTs); for (const x of mem.items.slice(k)) mem.idx.delete(x.id); mem.items.length = k; mem.ts.length = k; }
+      return n;
+    },
+    // Keyword search over the full text in SQLite: OR of terms ("quoted phrases" match exactly), case-insensitive.
+    // scope: all | mentions (title and text) | authors. Returns the matching ids from `ts` on.
+    searchIds(ts, query, scope = 'all') {
+      const terms = [];
+      String(query || '').replace(/"([^"]+)"|([^\s,]+)/g, (_, a, b) => { terms.push((a || b).toLowerCase()); return ''; });
+      if (!terms.length) return null;
+      // Title and author have small lowercase columns; the full text is lowercased at query time (the ts index
+      // narrows it to the period first), which avoids storing a second copy of every post.
+      // Plain-letter terms use SQLite's LIKE on the text (fast, case-insensitive for A-Z); terms with other
+      // letters (Đ, Ö, Thai…) use the Unicode lowercase function, which is slower but exact.
+      const parts = [], args = [];
+      for (const t of terms.slice(0, 20)) {
+        const ascii = /^[\x20-\x7e]*$/.test(t);
+        if (scope !== 'mentions') { parts.push('instr(s_author, ?) > 0'); args.push(t); }
+        if (scope !== 'authors') {
+          parts.push('instr(s_title, ?) > 0'); args.push(t);
+          if (ascii) { parts.push("body LIKE ? ESCAPE '\\'"); args.push(`%${t.replace(/[\\%_]/g, (c) => `\\${c}`)}%`); }
+          else { parts.push(`instr(${LOWER}(body), ?) > 0`); args.push(t); }
+        }
+      }
+      const where = parts.join(' OR ');
+      return new Set(db.prepare(`SELECT id FROM mentions WHERE ts >= ? AND (${where})`).all(ts, ...args).map((r) => r.id));
+    },
+    // Re-apply the mapping to every stored mention that has its raw API item kept. Returns how many were
+    // re-mapped and how many have no raw item (stored before raw items were kept).
+    remapFromRaw(normalize) {
+      const withoutRaw = db.prepare('SELECT COUNT(*) n FROM mentions WHERE raw IS NULL').get().n;
+      let remapped = 0, after = '';
+      const sel = db.prepare('SELECT id, raw FROM mentions WHERE raw IS NOT NULL AND id > ? ORDER BY id LIMIT 1000');
+      for (let rows = sel.all(after); rows.length; rows = sel.all(after)) {
+        db.exec('BEGIN');
+        for (const r of rows) {
+          const o = JSON.parse(zlib.inflateRawSync(r.raw).toString());
+          if (o.__src) continue; // not from the DXT360 API (for example Lemon8): its own collector maps it
+          const m = normalize(o);
+          if (m && m.id === r.id) { const ts = m.publishedAt ? Math.floor(Date.parse(m.publishedAt) / 1000) : 0; const l = lite(m); q.upsert.run(m.id, ts, JSON.stringify(l), m.text || '', searchTitle(m), searchAuthor(m), null); memPut(l, ts); remapped++; }
+        }
+        db.exec('COMMIT');
+        after = rows[rows.length - 1].id;
+      }
+      return { remapped, withoutRaw };
+    },
+    kvGet(k) { const r = q.kvGet.get(k); return r ? r.v : null; },
+    // ---- AI usage: one row per AI generation the user started (summaries, chat answers, reports).
+    addUsage({ action, label = null, model = null, promptTokens = 0, completionTokens = 0, costUsd = 0, estimated = false }) {
+      db.prepare('INSERT INTO ai_usage (at, action, label, model, prompt_tokens, completion_tokens, cost_usd, estimated) VALUES (?, ?, ?, ?, ?, ?, ?, ?)')
+        .run(now(), action, label, model, Math.max(0, Math.round(promptTokens)), Math.max(0, Math.round(completionTokens)), Math.max(0, Number(costUsd) || 0), estimated ? 1 : 0);
+    },
+    // Rows after a given row id (the count restarts by remembering the last id, which is exact).
+    usageSince(afterId = 0) {
+      const tot = db.prepare('SELECT COUNT(*) n, COALESCE(SUM(prompt_tokens),0) p, COALESCE(SUM(completion_tokens),0) c, COALESCE(SUM(cost_usd),0) cost, COALESCE(SUM(estimated),0) est FROM ai_usage WHERE id > ?').get(afterId);
+      const by = db.prepare('SELECT action, COUNT(*) n, SUM(prompt_tokens) p, SUM(completion_tokens) c, SUM(cost_usd) cost FROM ai_usage WHERE id > ? GROUP BY action ORDER BY cost DESC').all(afterId);
+      const recent = db.prepare('SELECT at, action, label, model, prompt_tokens p, completion_tokens c, cost_usd cost, estimated est FROM ai_usage WHERE id > ? ORDER BY id DESC LIMIT 15').all(afterId);
+      return { tot, by, recent };
+    },
+    lastUsageId() { return db.prepare('SELECT COALESCE(MAX(id),0) id FROM ai_usage').get().id; },
+    kvSet(k, v) { if (v === null || v === undefined) db.prepare('DELETE FROM kv WHERE k = ?').run(k); else q.kvSet.run(k, String(v)); },
+
+    listExcluded() {
+      return db.prepare('SELECT * FROM excluded ORDER BY created_at DESC').all().map((r) => ({
+        key: r.key, channelId: r.channel_id, author: r.author, handle: r.handle, reason: r.reason,
+        flaggedMention: r.flagged_mention ? JSON.parse(r.flagged_mention) : null, createdAt: r.created_at,
+      }));
+    },
+    excludedKeys() { return new Set(db.prepare('SELECT key FROM excluded').all().map((r) => r.key)); },
+    addExcluded({ channelId, author, handle = null, reason = null, flaggedMention = null }) {
+      const key = accountKey(channelId, author);
+      db.prepare(`INSERT INTO excluded (key, channel_id, author, handle, reason, flagged_mention, created_at)
+        VALUES (?, ?, ?, ?, ?, ?, ?) ON CONFLICT(key) DO UPDATE SET reason = excluded.reason`)
+        .run(key, channelId, author, handle, reason, flaggedMention ? JSON.stringify(flaggedMention) : null, now());
+      return key;
+    },
+    removeExcluded(key) { return db.prepare('DELETE FROM excluded WHERE key = ?').run(key).changes > 0; },
+
+    listDeleted() {
+      purge();
+      return db.prepare("SELECT * FROM deleted WHERE snapshot != '{}' ORDER BY created_at DESC").all().map((r) => ({
+        id: r.id, channelId: r.channel_id, author: r.author, reason: r.reason, createdAt: r.created_at,
+        purgeAt: r.created_at + retentionDays * dayMs, mention: JSON.parse(r.snapshot),
+      }));
+    },
+    deletedIds() { purge(); return new Set(db.prepare('SELECT id FROM deleted').all().map((r) => r.id)); },
+    addDeleted(mention, reason = null) {
+      db.prepare(`INSERT INTO deleted (id, channel_id, author, snapshot, reason, created_at) VALUES (?, ?, ?, ?, ?, ?)
+        ON CONFLICT(id) DO NOTHING`).run(mention.id, mention.channelId, mention.author, JSON.stringify(mention), reason, now());
+    },
+    restoreDeleted(ids) {
+      const stmt = db.prepare('DELETE FROM deleted WHERE id = ?');
+      let n = 0;
+      for (const id of ids) n += stmt.run(id).changes;
+      return n;
+    },
+    // Permanent delete: drop the snapshot, keep only a tombstone so the mention stays hidden for the retention window.
+    purgeDeleted(ids) {
+      const stmt = db.prepare("UPDATE deleted SET snapshot = '{}', reason = 'permanently deleted', created_at = created_at WHERE id = ?");
+      let n = 0;
+      for (const id of ids) n += stmt.run(id).changes;
+      return n;
+    },
+
+    addExport({ name, params, rows }) {
+      const id = crypto.randomUUID();
+      db.prepare('INSERT INTO exports (id, name, params, rows, created_at) VALUES (?, ?, ?, ?, ?)').run(id, name, JSON.stringify(params), rows, now());
+      return id;
+    },
+    listExports(limit = 50) {
+      return db.prepare('SELECT * FROM exports ORDER BY created_at DESC LIMIT ?').all(limit)
+        .map((r) => ({ id: r.id, name: r.name, params: JSON.parse(r.params), rows: r.rows, createdAt: r.created_at }));
+    },
+
+    addReport({ title, template, params, body, model }) {
+      const id = crypto.randomUUID();
+      db.prepare('INSERT INTO reports (id, title, template, params, body, model, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)')
+        .run(id, title, template, JSON.stringify(params), body, model, now());
+      return id;
+    },
+    listReports(limit = 50) {
+      return db.prepare('SELECT id, title, template, params, model, created_at FROM reports ORDER BY created_at DESC LIMIT ?').all(limit)
+        .map((r) => ({ id: r.id, title: r.title, template: r.template, params: JSON.parse(r.params), model: r.model, createdAt: r.created_at }));
+    },
+    getReport(id) {
+      const r = db.prepare('SELECT * FROM reports WHERE id = ?').get(id);
+      return r ? { id: r.id, title: r.title, template: r.template, params: JSON.parse(r.params), body: r.body, model: r.model, createdAt: r.created_at } : null;
+    },
+    deleteReport(id) { return db.prepare('DELETE FROM reports WHERE id = ?').run(id).changes > 0; },
+    // ---- API keys for the public API and the AI connector. Only a SHA-256 of the key is stored; the key itself
+    // is shown once, when it is created.
+    createApiKey({ name, campaignIds = null }) {
+      const key = `dxt_${crypto.randomBytes(30).toString('base64url')}`;
+      const id = crypto.randomUUID().slice(0, 13);
+      db.prepare('INSERT INTO api_keys (id, name, prefix, hash, campaign_ids, created_at) VALUES (?, ?, ?, ?, ?, ?)')
+        .run(id, name, key.slice(0, 10), crypto.createHash('sha256').update(key).digest('hex'), campaignIds?.length ? JSON.stringify(campaignIds) : null, now());
+      return { id, key };
+    },
+    findApiKey(key) {
+      if (typeof key !== 'string' || !/^dxt_[\w-]{30,60}$/.test(key)) return null;
+      const r = db.prepare('SELECT * FROM api_keys WHERE hash = ? AND revoked = 0').get(crypto.createHash('sha256').update(key).digest('hex'));
+      if (!r) return null;
+      if (!r.last_used_at || now() - r.last_used_at > 60_000) db.prepare('UPDATE api_keys SET last_used_at = ? WHERE id = ?').run(now(), r.id);
+      return { id: r.id, name: r.name, campaignIds: r.campaign_ids ? JSON.parse(r.campaign_ids) : null };
+    },
+    listApiKeys() {
+      return db.prepare('SELECT * FROM api_keys WHERE revoked = 0 ORDER BY created_at DESC').all().map((r) => ({ id: r.id, name: r.name, prefix: r.prefix, campaignIds: r.campaign_ids ? JSON.parse(r.campaign_ids) : null,
+        createdAt: new Date(r.created_at).toISOString(), lastUsedAt: r.last_used_at ? new Date(r.last_used_at).toISOString() : null }));
+    },
+    revokeApiKey(id) { return db.prepare('UPDATE api_keys SET revoked = 1 WHERE id = ?').run(id).changes > 0; },
+    // ---- webhooks. The signing secret has to be kept readable (it signs every delivery); it stays in the
+    // owner-only data folder and is never sent to the browser after creation.
+    addWebhook({ url, events, campaignIds = null }) {
+      const id = crypto.randomUUID().slice(0, 13), secret = `whsec_${crypto.randomBytes(24).toString('base64url')}`;
+      db.prepare('INSERT INTO webhooks (id, url, secret, events, campaign_ids, created_at) VALUES (?, ?, ?, ?, ?, ?)').run(id, url, secret, JSON.stringify(events), campaignIds?.length ? JSON.stringify(campaignIds) : null, now());
+      return { id, secret };
+    },
+    webhooks({ withSecret = false } = {}) {
+      return db.prepare('SELECT * FROM webhooks WHERE active = 1 ORDER BY created_at').all().map((r) => ({ id: r.id, url: r.url, events: JSON.parse(r.events), campaignIds: r.campaign_ids ? JSON.parse(r.campaign_ids) : null,
+        createdAt: new Date(r.created_at).toISOString(), ...(withSecret ? { secret: r.secret } : {}) }));
+    },
+    removeWebhook(id) { return db.prepare('UPDATE webhooks SET active = 0 WHERE id = ?').run(id).changes > 0; },
+    logDelivery({ webhookId, event, status = null, ms = null, attempt, error = null }) {
+      db.prepare('INSERT INTO webhook_deliveries (webhook_id, event, at, status, ms, attempt, error) VALUES (?, ?, ?, ?, ?, ?, ?)').run(webhookId, event, now(), status, ms, attempt, error ? String(error).slice(0, 200) : null);
+      db.prepare('DELETE FROM webhook_deliveries WHERE id < (SELECT MAX(id) FROM webhook_deliveries) - 500').run();
+    },
+    deliveries(limit = 30) {
+      return db.prepare('SELECT * FROM webhook_deliveries ORDER BY id DESC LIMIT ?').all(limit).map((r) => ({ webhookId: r.webhook_id, event: r.event, at: new Date(r.at).toISOString(), status: r.status, ms: r.ms, attempt: r.attempt, error: r.error }));
+    },
+    // ---- AI tags per mention: named entities ([[group, name], …]) and objects seen in its image (["car", …]).
+    // Kept in memory after first use (small), so aggregating a period needs no database read.
+    tags() {
+      if (!tagMem) {
+        tagMem = new Map();
+        for (const r of db.prepare('SELECT id, ents, objs FROM tags').iterate()) tagMem.set(r.id, { e: r.ents === null ? undefined : JSON.parse(r.ents), o: r.objs === null ? undefined : JSON.parse(r.objs) });
+      }
+      return tagMem;
+    },
+    setEntities(id, ents) {
+      db.prepare('INSERT INTO tags (id, ents, ents_at) VALUES (?, ?, ?) ON CONFLICT(id) DO UPDATE SET ents = excluded.ents, ents_at = excluded.ents_at').run(id, JSON.stringify(ents), now());
+      const t = this.tags().get(id) || {}; t.e = ents; tagMem.set(id, t);
+    },
+    setObjects(id, labels) {
+      db.prepare('INSERT INTO tags (id, objs, objs_at) VALUES (?, ?, ?) ON CONFLICT(id) DO UPDATE SET objs = excluded.objs, objs_at = excluded.objs_at').run(id, JSON.stringify(labels), now());
+      const t = this.tags().get(id) || {}; t.o = labels; tagMem.set(id, t);
+    },
+    // The same picture is often carried by many posts (syndicated news): its labels are worked out once.
+    imageLabels(url) { const r = db.prepare('SELECT labels FROM image_tags WHERE url_hash = ?').get(crypto.createHash('sha256').update(url).digest('hex')); return r ? JSON.parse(r.labels) : null; },
+    setImageLabels(url, labels) { db.prepare('INSERT INTO image_tags (url_hash, labels, at) VALUES (?, ?, ?) ON CONFLICT(url_hash) DO UPDATE SET labels = excluded.labels, at = excluded.at').run(crypto.createHash('sha256').update(url).digest('hex'), JSON.stringify(labels), now()); },
+    // Title and text (cut to `max` characters) for a set of mentions, for tagging.
+    texts(ids, max = 2000) {
+      const out = new Map(), get = db.prepare('SELECT substr(body, 1, ?) AS body FROM mentions WHERE id = ?');
+      for (const id of ids) { const r = get.get(max, id); if (r) out.set(id, r.body || ''); }
+      return out;
+    },
+// ---- video: what is said in a video (one transcript per video), and its summary per interface language
+    // `cost` is everything spent on that video's transcript or summary so far, so analysing again adds to it.
+    videoTranscript(key) {
+      const r = db.prepare('SELECT * FROM video_transcripts WHERE key = ?').get(key);
+      return r ? { key: r.key, mentionId: r.mention_id, kind: r.kind, speech: Boolean(r.speech), language: r.language, length: videoLength(r.length, r.transcript), transcript: r.transcript, partial: Boolean(r.partial), model: r.model, costUsd: r.cost, error: r.error || null, at: r.at } : null;
+    },
+    putVideoTranscript(t) {
+      db.prepare('INSERT INTO video_transcripts (key, mention_id, kind, speech, language, length, transcript, partial, model, cost, error, at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(key) DO UPDATE SET mention_id = excluded.mention_id, speech = excluded.speech, language = excluded.language, length = excluded.length, transcript = excluded.transcript, partial = excluded.partial, model = excluded.model, cost = video_transcripts.cost + excluded.cost, error = excluded.error, at = excluded.at')
+        .run(t.key, t.mentionId || null, t.kind, t.speech ? 1 : 0, t.language || null, t.length || null, t.transcript || '', t.partial ? 1 : 0, t.model || null, Number(t.costUsd) || 0, t.error || null, now());
+    },
+    videoSummary(key, lang) {
+      const r = db.prepare('SELECT * FROM video_summaries WHERE key = ? AND lang = ?').get(key, lang);
+      return r ? { ...JSON.parse(r.body), model: r.model, costUsd: r.cost, at: r.at } : null;
+    },
+    putVideoSummary(key, lang, body, { model, costUsd } = {}) {
+      db.prepare('INSERT INTO video_summaries (key, lang, body, model, cost, at) VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT(key, lang) DO UPDATE SET body = excluded.body, model = excluded.model, cost = video_summaries.cost + excluded.cost, at = excluded.at')
+        .run(key, lang, JSON.stringify(body), model || null, Number(costUsd) || 0, now());
+    },
+    // Which of these videos have a transcript, and which a summary in this language.
+    videoState(keys, lang) {
+      const out = new Map();
+      const t = db.prepare('SELECT speech, language, length, transcript, partial, error, at FROM video_transcripts WHERE key = ?'), sm = db.prepare('SELECT body, at FROM video_summaries WHERE key = ? AND lang = ?');
+      for (const k of keys) { const r = t.get(k); if (!r) continue; const b = sm.get(k, lang); out.set(k, { speech: Boolean(r.speech), language: r.language, length: videoLength(r.length, r.transcript), partial: Boolean(r.partial), error: r.error || null, at: r.at, summary: b ? JSON.parse(b.body) : null, summaryAt: b ? b.at : null }); }
+      return out;
+    },
+    clearTags() { db.exec('DELETE FROM tags; DELETE FROM image_tags;'); tagMem = new Map(); },
+    // ---- saved AI summaries, keyed by everything that defines them (kind, period, campaigns, language, filters)
+    getSummary(key) {
+      const r = db.prepare('SELECT * FROM ai_summaries WHERE key = ?').get(key);
+      return r ? { body: JSON.parse(r.body), params: JSON.parse(r.params), createdAt: new Date(r.created_at).toISOString() } : null;
+    },
+    putSummary(key, kind, params, body) {
+      db.prepare('INSERT INTO ai_summaries (key, kind, params, body, created_at) VALUES (?, ?, ?, ?, ?) ON CONFLICT(key) DO UPDATE SET params = excluded.params, body = excluded.body, created_at = excluded.created_at')
+        .run(key, kind, JSON.stringify(params), JSON.stringify(body), now());
+    },
+    // ---- custom dashboards (spec = title, objective, background, range, widgets)
+    addDashboard(spec) {
+      const id = crypto.randomUUID().slice(0, 13);
+      db.prepare('INSERT INTO dashboards (id, title, spec, created_at, updated_at) VALUES (?, ?, ?, ?, ?)').run(id, spec.title, JSON.stringify(spec), now(), now());
+      return id;
+    },
+    updateDashboard(id, spec) { return db.prepare('UPDATE dashboards SET title = ?, spec = ?, updated_at = ? WHERE id = ?').run(spec.title, JSON.stringify(spec), now(), id).changes > 0; },
+    getDashboard(id) {
+      const r = db.prepare('SELECT * FROM dashboards WHERE id = ?').get(id);
+      return r ? { id: r.id, ...JSON.parse(r.spec), createdAt: new Date(r.created_at).toISOString(), updatedAt: new Date(r.updated_at).toISOString() } : null;
+    },
+    listDashboards() { return db.prepare('SELECT id, title, created_at, updated_at FROM dashboards ORDER BY created_at').all().map((r) => ({ id: r.id, title: r.title, createdAt: new Date(r.created_at).toISOString() })); },
+    deleteDashboard(id) { return db.prepare('DELETE FROM dashboards WHERE id = ?').run(id).changes > 0; },
+  };
+}

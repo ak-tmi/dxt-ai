@@ -1,0 +1,7 @@
+{
+  "version": "0.0.1",
+  "configurations": [
+    { "name": "mock", "runtimeExecutable": "node", "runtimeArgs": ["scripts/dev-mock.mjs"], "port": 5360 },
+    { "name": "live", "runtimeExecutable": "node", "runtimeArgs": ["src/server/index.mjs"], "port": 5360 }
+  ]
+}
