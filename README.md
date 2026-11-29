@@ -239,6 +239,21 @@ name shown in the header is a setting: Setup → Connection, or `ACCOUNT_NAME` i
   spend. A person can move any social account with the arrow in the leaderboard; that choice always wins.
   `POST /api/account-type { channelId, author, type }` (`type: null` returns it to automatic).
 
+## Deploying to Render
+
+`render.yaml` is a Blueprint for one web service with a persistent disk (Singapore, 1 CPU / 2 GB, 10 GB disk,
+deploys started by hand). It deploys nothing by itself: create it from the Render Dashboard → New → Blueprint.
+
+- **What you are asked for:** the DXT360 login and app code, the AI key, and a username and password for the login
+  page. Render generates `APP_ACCESS_TOKEN`.
+- **First visit:** open `https://<service>.onrender.com/?key=<APP_ACCESS_TOKEN>` once, then sign in.
+- **What the app does differently when hosted:** the database goes to `DATA_DIR` (the disk); the service's own
+  host name is taken from `RENDER_EXTERNAL_HOSTNAME`, so `ALLOWED_HOSTS` is only for custom domains; `/healthz`
+  answers the platform's health check without the host check, access key or sign-in and reveals nothing.
+- **Sizing, measured locally:** about 360 MB of memory and a 723 MB database for 127,000 mentions (30 days).
+- **Limits:** behind Render's proxy all visitors share the rate limits; settings made locally are in the local
+  database and are not in the repo. The notes at the end of `render.yaml` list these.
+
 ## Scaling it up
 
 The server is stateless apart from two swappable pieces, so it scales horizontally once these move out of process:

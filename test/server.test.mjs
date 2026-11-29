@@ -810,6 +810,33 @@ test('sign-in: the app\'s API needs a session; preview credentials are shown onl
   } finally { await c.close(); }
 });
 
+test('hosted: health check is always answered; the host name from the platform is the only one served; a key with "+" works', async () => {
+  const { createServer } = await import('../src/server/index.mjs');
+  const p = port + 4, token = 'Ab+cd/ef0123456789+xyz=';
+  const a = await createServer({ env: { PORT: String(p), HOST: '0.0.0.0', APP_ACCESS_TOKEN: token, RENDER_EXTERNAL_HOSTNAME: 'Demo-App.onrender.com', LOGIN: '0', SYNC_PAGE_DELAY_MS: '0', TAG_ENABLED: '0',
+    DXT360_BASE_URL: `http://127.0.0.1:${port + 1}`, OPENROUTER_BASE_URL: `http://127.0.0.1:${port + 1}/openrouter` },
+    secrets: { values: SECRET, sources: { DXT360_USERNAME: 'env', DXT360_PASSWORD: 'env', DXT360_API_KEY: 'env', OPENROUTER_API_KEY: 'env' } }, storeFile: ':memory:' });
+  await new Promise((r) => a.server.listen(p, '127.0.0.1', r));
+  const req = (path, host, headers = {}) => new Promise((resolve, reject) => {
+    http.get({ host: '127.0.0.1', port: p, path, headers: { Host: host, ...headers } }, (res) => { let body = ''; res.on('data', (c) => { body += c; }); res.on('end', () => resolve({ status: res.statusCode, body, cookie: res.headers['set-cookie']?.[0] || null })); }).on('error', reject);
+  });
+  try {
+    // The platform's health check comes from inside: any host, no key, no session. It says only that it is up.
+    for (const host of ['10.0.0.7:10000', 'demo-app.onrender.com', 'attacker.example']) { const h = await req('/healthz', host); assert.equal(h.status, 200, host); assert.equal(h.body, '{"ok":true}'); }
+    assert.equal((await req('/healthz?x=1', 'attacker.example')).status, 421, 'only the exact path is exempt');
+    // Only the platform's host name is answered, and nothing without the access key.
+    assert.equal((await req('/', 'attacker.example')).status, 421);
+    assert.equal((await req('/', 'demo-app.onrender.com')).status, 401);
+    assert.equal((await req('/api/status', 'demo-app.onrender.com')).status, 401);
+    assert.equal((await req('/?key=wrong', 'demo-app.onrender.com')).status, 401);
+    // The key typed as it is shown ("+" not encoded) is accepted, and so is the encoded form.
+    const raw = await req(`/?key=${token}`, 'demo-app.onrender.com');
+    assert.equal(raw.status, 200); assert.match(raw.cookie, /^dxo=.*HttpOnly; SameSite=Strict/);
+    assert.equal((await req(`/?key=${encodeURIComponent(token)}`, 'demo-app.onrender.com')).status, 200);
+    assert.equal((await req('/api/status', 'demo-app.onrender.com', { Cookie: raw.cookie.split(';')[0] })).status, 200);
+  } finally { await a.close(); }
+});
+
 test('secrets never appear in any response or log line', async () => {
   allText.push(JSON.stringify((await get('/api/status')).j));
   const hay = allText.join('\n') + '\n' + logs.join('\n');

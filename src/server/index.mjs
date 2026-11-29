@@ -83,7 +83,9 @@ export async function createServer({ env = process.env, secrets: injected, store
   const port = config.port;
   const allowedHosts = new Set(isLoopback(config.host)
     ? [`localhost:${port}`, `127.0.0.1:${port}`, `[::1]:${port}`]
-    : (env.ALLOWED_HOSTS || '').split(',').map((s) => s.trim()).filter(Boolean));
+    // On Render the service's own host name is known from the environment, so ALLOWED_HOSTS is only needed for
+    // custom domains.
+    : (env.ALLOWED_HOSTS || env.RENDER_EXTERNAL_HOSTNAME || '').split(',').map((s) => s.trim().toLowerCase()).filter(Boolean));
 
   function authorized(req, res, url) {
     if (!config.accessToken) return true;
@@ -91,7 +93,8 @@ export async function createServer({ env = process.env, secrets: injected, store
     if (url.pathname.startsWith('/api/v1/') || url.pathname === '/api/mcp') return true;
     const cookies = parseCookies(req);
     if (cookies.dxo && safeEqual(cookies.dxo, config.accessToken)) return true;
-    const key = url.searchParams.get('key');
+    // A generated key can contain "+", which a browser's address bar sends as a space unless it is encoded.
+    const key = url.searchParams.get('key')?.replace(/ /g, '+');
     if (req.method === 'GET' && key && safeEqual(key, config.accessToken)) {
       res.setHeader('Set-Cookie', `dxo=${encodeURIComponent(config.accessToken)}; HttpOnly; SameSite=Strict; Path=/; Max-Age=2592000${env.COOKIE_SECURE === '1' ? '; Secure' : ''}`);
       return true;
@@ -129,6 +132,9 @@ export async function createServer({ env = process.env, secrets: injected, store
     const started = Date.now();
     securityHeaders(res, csp);
     try {
+      // Health check for the hosting platform: answers before the host, access-key and sign-in checks (the platform
+      // calls it from inside, without any of those) and says nothing but that the process is up.
+      if (req.url === '/healthz' && (req.method === 'GET' || req.method === 'HEAD')) return sendJson(res, 200, { ok: true });
       // DNS-rebinding guard: only answer to the host names this server is meant to have.
       if (allowedHosts.size && !allowedHosts.has(String(req.headers.host || '').toLowerCase())) throw new HttpError(421, 'Unknown host');
       const url = new URL(req.url, 'http://local');
