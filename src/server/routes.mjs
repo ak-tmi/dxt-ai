@@ -487,7 +487,7 @@ export function createApi({ config, dxt, ai, store, cache, sync, log, hooks, gat
     const out = await cache.wrap(`sum:${key}:${b.refresh ? Date.now() : ''}`, async () => {
       usage.guard();
       const r2 = await ai.complete({
-        model: modelFor(b.lang), maxTokens: 4000,
+        model: modelFor(b.lang), maxTokens: 4000, quick: config.quickAnswers,
         messages: [
           { role: 'system', content: c.system },
           { role: 'user', content: `${c.context}${b.focus === 'influencers' ? `\n<authors note="top authors by reach and by mentions, counted from all loaded mentions">\n${influencerContext(c.items)}\n</authors>` : ''}\n\n${langLine(b.lang)}\n${b.focus === 'influencers' ? 'Focus on who is shaping the conversation: the widest-reaching authors, the loudest critics, advocates, and anything that looks coordinated.' : ''} Summarise this monitoring period for a PR team. Reply with JSON only, no code fence, in this shape:\n{"headline": "one line, at most 12 words, the single most important finding", "summary": "one paragraph of 60 to 90 words: what drove volume, how sentiment splits and why, one thing to watch", "issues": ["three short topic labels, 2 to 6 words each"], "issueTerms": [["for the first issue: two or three distinctive names or short phrases, copied exactly as they are written in the posts, that would find the posts about it and few others; never a single common word such as a brand being monitored or a general term like price, launch or charging"], ["the same for the second issue"], ["the same for the third issue"]], "questions": ["three follow-up questions a PR analyst would ask the agent next, each under 14 words"]}\nQuote numbers exactly as given in <stats>. Only link a source to a story if the sample shows that source carrying it.` },
@@ -593,7 +593,7 @@ export function createApi({ config, dxt, ai, store, cache, sync, log, hooks, gat
       langLine(b.lang),
     ].filter(Boolean).join('\n');
     const out = await ai.complete({
-      model: config.fastModel, maxTokens: 2500,
+      model: config.fastModel, maxTokens: 2500, quick: config.quickAnswers,
       messages: [{ role: 'system', content: system }, { role: 'user', content: `<data note="facts about the account, last 7 days">\n${JSON.stringify(facts)}\n</data>` }, { role: 'assistant', content: 'Understood. What should the dashboard do?' }, ...msgs],
     });
     await usage.record({ action: 'dashboard', label: mode === 'interview' ? 'Dashboard builder · interview' : 'Dashboard builder · description', model: out.model, usage: out.usage });
@@ -632,7 +632,7 @@ export function createApi({ config, dxt, ai, store, cache, sync, log, hooks, gat
       const unit = range === 'today' ? `hour ${key.padStart(2, '0')}:00–${key.padStart(2, '0')}:59 (${config.tz})` : `day ${key}`;
       const what = { peak: 'a spike in mention volume', dip: 'an unusually quiet stretch', positive: 'an unusually positive stretch (net sentiment high)', negative: 'an unusually negative stretch (net sentiment low)' }[kind];
       const r2 = await ai.complete({
-        model: config.fastModel, maxTokens: 2500,
+        model: config.fastModel, maxTokens: 2500, quick: config.quickAnswers,
         messages: [
           { role: 'system', content: `${(await brandLine()) ? `${SYSTEM_PROMPT}\n${await brandLine()}` : SYSTEM_PROMPT}` },
           { role: 'user', content: `${pointContext(pts, campaigns)}\n\n${langLine(b.lang)}\nThis is ${what} in the ${unit}. Write ONE paragraph of 45 to 75 words, no heading, no list, no preamble: name the two or three key topics concretely (what happened, which product or issue), and the authors or outlets driving them, with their counts from <stats>.${kind === 'positive' || kind === 'negative' ? ` Explain what made the tone ${kind}.` : ''} Use only <stats> and <posts>; do not invent causes.` },

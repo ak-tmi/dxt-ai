@@ -50,11 +50,34 @@ export function createOpenRouter({ baseUrl, apiKey, fetchImpl = globalThis.fetch
     return { res, done: () => clearTimeout(t) };
   }
 
+  // Quick answers. A short reply (a summary card, a hover paragraph) does not need the model to reason before it
+  // writes, and that hidden reasoning is most of the wait: measured on the Home summary, about three quarters of
+  // the output tokens. Models differ in how it is turned down, so the settings are tried in order: off; then the
+  // lowest effort, for a model that cannot switch it off (it answers 400); then nothing. What a model accepted is
+  // remembered for the life of the process, so the trial happens once per model.
+  const QUICK = [{ enabled: false }, { effort: 'low' }, null];
+  const quickAt = new Map(); // model → index into QUICK
+  async function requestQuick(body, signal, timeoutMs) {
+    const start = quickAt.get(body.model) ?? 0;
+    for (let i = start; ; i++) {
+      try {
+        const out = await request(QUICK[i] ? { ...body, reasoning: QUICK[i] } : body, signal, timeoutMs);
+        if (i === start) quickAt.set(body.model, i);
+        return out;
+      } catch (e) {
+        if (e.upstream !== 400 || i >= QUICK.length - 1) throw e;
+        // Remember the step down only when the refusal was about reasoning; any other 400 is tried afresh next time.
+        if (/reason|think/i.test(e.detail || '')) quickAt.set(body.model, i + 1);
+      }
+    }
+  }
+
   return {
     configured,
-    async complete({ model, messages, maxTokens = 4000, signal, timeoutMs }) {
+    // quick: true asks for the answer without reasoning first (see above).
+    async complete({ model, messages, maxTokens = 4000, signal, timeoutMs, quick = false }) {
       // usage.include asks OpenRouter to report tokens and the cost it charged (in USD) with the reply.
-      const { res, done } = await request({ model, messages, max_tokens: maxTokens, usage: { include: true } }, signal, timeoutMs);
+      const { res, done } = await (quick ? requestQuick : request)({ model, messages, max_tokens: maxTokens, usage: { include: true } }, signal, timeoutMs);
       try {
         const d = await res.json();
         const text = d.choices?.[0]?.message?.content ?? '';

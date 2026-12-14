@@ -66,6 +66,15 @@ database read. Full text is read only for keyword search (in SQLite), exports an
 their raw items; only rows stored before raw items were kept need the period re-read from DXT360. Short AI tasks
 (peak paragraphs, the dashboard builder) use `OPENROUTER_FAST_MODEL` (default Haiku 5.5).
 
+**Quick answers.** The Home summary, the Key Influencers read-out, peak paragraphs and the dashboard builder ask
+the model to answer without reasoning first, because that hidden reasoning was most of the wait. Measured on the
+Home summary prompt (about 18,200 tokens in, one run each, 14 Dec 2026): Sonnet 5.5 13.9 s → 4.1 s (1,716 → 446
+output tokens, $0.054 → $0.041), Haiku 5.5 10.8 s → 3.0 s (2,369 → 468 output tokens). Models differ in how
+reasoning is turned down (Sonnet 5.5 refuses "off" but accepts effort "low"; on Haiku 5.5 and Gemma 4 31B "low"
+still reasons, or starts to, so they need "off"), so the client tries off, then low, then nothing, and remembers
+what each model accepted. Reports, agent answers, tagging, video and translation are unchanged.
+`AI_QUICK_ANSWERS=0` turns it off.
+
 Data flow: the server keeps **one combined stream of all your campaigns' mentions** in a local SQLite table
 (`src/server/sync.mjs`). The first time a period is opened it pages DXT360 back to the start of that period in the
 background (the page shows progress); after that it only fetches the newest page about once a minute and stops at

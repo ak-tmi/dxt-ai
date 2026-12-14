@@ -10,7 +10,7 @@ import { openStore } from '../src/server/store.mjs';
 import { createCache } from '../src/server/cache.mjs';
 import { createDxtClient, fetchAll } from '../src/server/dxt360.mjs';
 import { readEnvFile, writeEnvFile, redactor } from '../src/server/secrets.mjs';
-import { buildContext } from '../src/server/openrouter.mjs';
+import { buildContext, createOpenRouter } from '../src/server/openrouter.mjs';
 import { makeItems } from '../scripts/mock-dxt360.mjs';
 
 test('normalize: Facebook prefers permalink, sentiment and metrics map', () => {
@@ -800,4 +800,43 @@ test('sessions: a signed cookie is accepted until it expires, and never if alter
   assert.match(createSessions({ store, config: cfg, env: { COOKIE_SECURE: '1' }, now: () => t }).issue('demo'), /; Secure$/);
   // Switched off: everything counts as signed in.
   assert.equal(createSessions({ store, config: { ...cfg, loginEnabled: false } }).verify(''), 'demo');
+});
+
+test('AI client: quick answers turn reasoning off, step down for a model that refuses, and remember the answer', async () => {
+  const sent = [];
+  const reply = (status, body) => ({ ok: status < 400, status, json: async () => body });
+  const ok = (b) => reply(200, { model: b.model, choices: [{ message: { content: 'done' }, finish_reason: 'stop' }], usage: { prompt_tokens: 10, completion_tokens: 2, cost: 0.0001 } });
+  const fetchImpl = async (url, init) => {
+    const b = JSON.parse(init.body);
+    sent.push({ model: b.model, reasoning: b.reasoning ?? null });
+    // "strict" cannot switch reasoning off; "plain" rejects the setting without saying why; "bad" rejects everything.
+    if (b.model === 'strict' && b.reasoning?.enabled === false) return reply(400, { error: { message: 'Reasoning is mandatory for this endpoint and cannot be disabled.' } });
+    if (b.model === 'plain' && b.reasoning) return reply(400, { error: { message: 'Unsupported parameter' } });
+    if (b.model === 'bad') return reply(400, { error: { message: 'Invalid request' } });
+    return ok(b);
+  };
+  const ai = createOpenRouter({ baseUrl: 'http://ai.test', apiKey: 'k', fetchImpl });
+  const messages = [{ role: 'user', content: 'hi' }];
+  const of = (model) => sent.filter((x) => x.model === model).map((x) => x.reasoning);
+
+  // Without quick, nothing about reasoning is sent.
+  await ai.complete({ model: 'open', messages });
+  assert.deepEqual(of('open'), [null]);
+  // A model that accepts "off" gets it in one request, every time.
+  sent.length = 0;
+  assert.equal((await ai.complete({ model: 'open', messages, quick: true })).text, 'done');
+  await ai.complete({ model: 'open', messages, quick: true });
+  assert.deepEqual(of('open'), [{ enabled: false }, { enabled: false }]);
+  // A model that refuses "off" gets the lowest effort, and the next call goes straight there.
+  await ai.complete({ model: 'strict', messages, quick: true });
+  await ai.complete({ model: 'strict', messages, quick: true });
+  assert.deepEqual(of('strict'), [{ enabled: false }, { effort: 'low' }, { effort: 'low' }]);
+  // A refusal that does not mention reasoning still falls back, but is not remembered.
+  await ai.complete({ model: 'plain', messages, quick: true });
+  assert.deepEqual(of('plain'), [{ enabled: false }, { effort: 'low' }, null]);
+  await ai.complete({ model: 'plain', messages, quick: true });
+  assert.equal(of('plain').length, 6);
+  // A request that is rejected whatever is sent fails after the three tries, with the upstream status kept.
+  await assert.rejects(() => ai.complete({ model: 'bad', messages, quick: true }), (e) => e.upstream === 400 && e.status === 502);
+  assert.deepEqual(of('bad'), [{ enabled: false }, { effort: 'low' }, null]);
 });
