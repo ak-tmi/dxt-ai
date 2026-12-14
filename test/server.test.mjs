@@ -875,11 +875,36 @@ test('secrets never appear in any response or log line', async () => {
   const hay = allText.join('\n') + '\n' + logs.join('\n');
   for (const v of Object.values(SECRET).filter((x) => x.includes('LEAK'))) assert.ok(!hay.includes(v), 'secret leaked');
   const st = (await get('/api/status')).j;
-  assert.deepEqual(Object.keys(st.openrouter).sort(), ['configured', 'model', 'models', 'source']);
+  // "prewrite" is an on/off setting (background peak paragraphs), not a credential.
+  assert.deepEqual(Object.keys(st.openrouter).sort(), ['configured', 'model', 'models', 'prewrite', 'source']);
+  assert.equal(typeof st.openrouter.prewrite, 'boolean');
 });
 
 test('AI rate limit kicks in', async () => {
   let last;
   for (let i = 0; i < 70 && last?.status !== 429; i++) last = await post('/api/ai/summary', { range: 'today' });
   assert.equal(last.status, 429);
+});
+
+test('dashboard templates: the page gets six, each fills with data and can be saved; peak pre-writing is announced', async () => {
+  const { r, j } = await get('/api/dashboard-templates');
+  assert.equal(r.status, 200);
+  assert.equal(j.templates.length, 6);
+  assert.equal(new Set(j.templates.map((t) => t.id)).size, j.templates.length);
+  const usedBefore = (await get('/api/usage')).j.generations;
+  for (const t of j.templates) {
+    assert.ok(t.title && t.objective && t.widgets.length >= 3, `${t.id} has a name, an objective and charts`);
+    const { id, ...spec } = t;
+    const d = await (await post('/api/dashboard-data', { spec })).json();
+    assert.equal(d.widgets.length, spec.widgets.length, `${id}: every widget is computed`);
+    assert.ok(d.widgets.every((w) => w.data), `${id}: every widget has data`);
+    assert.equal(d.range, spec.range);
+  }
+  assert.equal((await get('/api/usage')).j.generations, usedBefore, 'templates use no AI');
+  const { id, ...first } = j.templates[0];
+  const saved = (await (await post('/api/dashboards', { spec: first })).json()).dashboard;
+  assert.equal(saved.title, first.title);
+  assert.equal(saved.widgets.length, first.widgets.length);
+  assert.equal((await (await fetch(`${base}/api/dashboards/${saved.id}`, { method: 'DELETE', headers: { Origin: base } })).json()).removed, true);
+  assert.equal((await get('/api/status')).j.openrouter.prewrite, true);
 });

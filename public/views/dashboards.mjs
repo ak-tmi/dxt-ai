@@ -54,21 +54,58 @@ function SentimentByCampaign({ d }) {
 // topics and the authors behind them. A paragraph built from the data shows at once; the AI paragraph is written
 // on first hover, saved on the server, and replaces it. Results are kept for this page session too.
 const POINT_CACHE = new Map();
+const POINT_FLIGHT = new Map(); // requests on their way: a hover joins a background request instead of repeating it
+function fetchPoint(req) {
+  const k = JSON.stringify(req);
+  const hit = POINT_CACHE.get(k);
+  if (hit) return Promise.resolve(hit);
+  if (!POINT_FLIGHT.has(k)) {
+    POINT_FLIGHT.set(k, api('/api/ai/peak', { method: 'POST', body: req })
+      .then((r) => { const v = { loading: false, text: r.text, error: null }; POINT_CACHE.set(k, v); return v; })
+      .finally(() => POINT_FLIGHT.delete(k)));
+  }
+  return POINT_FLIGHT.get(k);
+}
 function usePointSummary(req) {
   const k = req ? JSON.stringify(req) : '';
   const [st, set] = useState(() => (req && POINT_CACHE.get(k)) || { loading: Boolean(req), text: null, error: null });
   useEffect(() => {
     if (!req) { set({ loading: false, text: null, error: null }); return undefined; }
     const hit = POINT_CACHE.get(k);
-    if (hit && !hit.loading) { set(hit); return undefined; }
+    if (hit) { set(hit); return undefined; }
     let live = true;
     set({ loading: true, text: null, error: null });
-    api('/api/ai/peak', { method: 'POST', body: req })
-      .then((r) => { const v = { loading: false, text: r.text, error: null }; POINT_CACHE.set(k, v); if (live) set(v); })
-      .catch((e) => { if (live) set({ loading: false, text: null, error: e }); });
+    fetchPoint(req).then((v) => { if (live) set(v); }).catch((e) => { if (live) set({ loading: false, text: null, error: e }); });
     return () => { live = false; };
   }, [k]);
   return st;
+}
+// Pre-writing. Once a chart has drawn, the AI paragraphs for its marked points are asked for in the background,
+// three at a time, so a hover shows the paragraph at once. A saved paragraph comes back free; a new one is a
+// short call on the fast model. To leave room in the AI rate limit for what the user asks for, at most
+// PRE_PER_CHART points of a chart and PRE_PER_MINUTE requests a minute are pre-written; the rest are written on
+// hover as before. It waits while the tab is hidden, pauses a minute when the service is rate limiting, and
+// stops for the page when the AI allowance is used up or the AI key is missing.
+export const PREWRITE = { width: 3, perChart: 6, perMinute: 10, delayMs: 1500 };
+const preTimes = [];
+let preStopUntil = 0;
+const preRoom = () => { const now = Date.now(); while (preTimes.length && now - preTimes[0] > 60_000) preTimes.shift(); return now >= preStopUntil && preTimes.length < PREWRITE.perMinute; };
+export function usePrewritePoints(reqs, on) {
+  const sig = on && reqs.length ? reqs.map((r) => JSON.stringify(r)).join('\n') : '';
+  useEffect(() => {
+    if (!sig) return undefined;
+    let live = true;
+    const queue = reqs.slice(0, PREWRITE.perChart).filter((r) => !POINT_CACHE.has(JSON.stringify(r)));
+    const worker = async () => {
+      while (live && queue.length && document.visibilityState === 'visible' && preRoom()) {
+        const req = queue.shift();
+        preTimes.push(Date.now());
+        try { await fetchPoint(req); } catch (e) { if (e.status === 429) preStopUntil = Date.now() + 60_000; else if (e.status === 402 || e.status === 503) preStopUntil = Infinity; }
+      }
+    };
+    const t = setTimeout(() => { for (let i = 0; i < PREWRITE.width; i++) worker(); }, PREWRITE.delayMs);
+    return () => { live = false; clearTimeout(t); };
+  }, [sig]);
 }
 const joinNames = (xs) => (xs.length <= 1 ? xs.join('') : `${xs.slice(0, -1).join(', ')} and ${xs[xs.length - 1]}`);
 
@@ -128,9 +165,11 @@ function useOpenPosts(range, params) {
   };
 }
 
-function Trend({ d, full, range, params }) {
+function Trend({ d, full, range, params, ready }) {
   const { tz, lang, campaignIds, status } = useApp();
   const [hover, setHover] = useState(null);
+  const reqOf = (e) => ({ range, campaigns: campaignIds, lang, key: e.key, kind: e.kind, params, series: e.series });
+  usePrewritePoints((d.events || []).map(reqOf), Boolean(ready && status?.openrouter?.configured && status.openrouter.prewrite !== false));
   // Click a marked point to open its posts; on a touch screen the first tap shows the summary box.
   const openPosts = useOpenPosts(range, params);
   const touch = useRef(false);
@@ -161,7 +200,7 @@ function Trend({ d, full, range, params }) {
         </g>`; })}
       ${d.keys.map((k, i) => (i % every === 0 || i === n - 1 ? html`<text x=${x(i)} y=${H - 8} text-anchor=${i === 0 ? 'start' : i === n - 1 ? 'end' : 'middle'} font-size="11" fill="var(--label)">${dayLabel(k, d.unit)}</text>` : null))}
     </svg>
-    ${ev ? html`<${EventBox} e=${ev} d=${d} aiOn=${status?.openrouter?.configured} req=${{ range, campaigns: campaignIds, lang, key: ev.key, kind: ev.kind, params, series: ev.series }} left=${(x(ev.index) / W) * 100} top=${(y(ev.value) / H) * 100} />` : null}
+    ${ev ? html`<${EventBox} e=${ev} d=${d} aiOn=${status?.openrouter?.configured} req=${reqOf(ev)} left=${(x(ev.index) / W) * 100} top=${(y(ev.value) / H) * 100} />` : null}
     </div>
     <figcaption style="display: flex; flex-wrap: wrap; gap: 6px 14px; font-size: 12px; color: var(--muted)">
       ${single ? html`<span>${d.unit === 'hour' ? `Mentions per hour (${tz})` : `Mentions per day (${tz})`}</span>` : d.series.map((s, si) => html`<span style="display: inline-flex; align-items: center; gap: 6px"><i style=${`width: 10px; height: 3px; border-radius: 2px; background: ${color(s, si)}`}></i>${s.label} <b style="color: var(--text)">${fmtN(s.values.reduce((a, b) => a + b, 0))}</b></span>`)}
@@ -222,7 +261,7 @@ function scopeLabel(p, campaigns) {
   return SCOPE_TEXT[p.scope] || SCOPE_TEXT.all;
 }
 
-function WidgetCard({ w, range, editing, onRemove, onMove, first, last }) {
+function WidgetCard({ w, range, editing, onRemove, onMove, first, last, ready }) {
   const { campaigns } = useApp();
   const R = RENDER[w.type];
   const btn = 'width: 30px; height: 30px; border-radius: 999px; border: 1px solid var(--border); background: transparent; color: var(--muted); display: inline-flex; align-items: center; justify-content: center; padding: 0';
@@ -238,7 +277,7 @@ function WidgetCard({ w, range, editing, onRemove, onMove, first, last }) {
         <button type="button" aria-label=${`Remove ${w.title}`} title="Remove" onClick=${onRemove} style=${btn}>✕</button></div>` : null}
     </div>
     ${w.why ? html`<p style="margin: -4px 0 0; font-size: 12px; line-height: 1.45; color: var(--muted)">${w.why}</p>` : null}
-    ${R && w.data ? html`<${R} d=${w.data} sortBy=${w.params.sortBy} full=${w.width === 'full'} range=${range} params=${w.params} />` : html`<p class="muted small">This widget has no data.</p>`}
+    ${R && w.data ? html`<${R} d=${w.data} sortBy=${w.params.sortBy} full=${w.width === 'full'} range=${range} params=${w.params} ready=${ready} />` : html`<p class="muted small">This widget has no data.</p>`}
   </section>`;
 }
 
@@ -261,7 +300,7 @@ function Board({ spec, range, editing, onSpec }) {
   return html`<div style="display: flex; flex-direction: column; gap: 12px">
     ${st.data.meta && !st.data.meta.complete ? html`<${DataNote} meta=${st.data.meta} onPoll=${load} />` : null}
     <div class="dash-grid" style=${`opacity: ${st.loading ? 0.6 : 1}; transition: opacity 150ms`}>
-      ${ws.map((w, i) => html`<${WidgetCard} key=${i} w=${w} range=${st.data.range} editing=${editing} first=${i === 0} last=${i === ws.length - 1} onMove=${(d) => move(i, d)} onRemove=${() => remove(i)} />`)}
+      ${ws.map((w, i) => html`<${WidgetCard} key=${i} w=${w} range=${st.data.range} editing=${editing} ready=${!editing && !st.loading && st.data.meta?.complete !== false} first=${i === 0} last=${i === ws.length - 1} onMove=${(d) => move(i, d)} onRemove=${() => remove(i)} />`)}
     </div></div>`;
 }
 
@@ -299,6 +338,59 @@ function RangePills({ range, setRange }) {
     ${RANGES.map(([k, l]) => html`<button type="button" aria-pressed=${range === k} onClick=${() => setRange(k)} style=${`height: 32px; padding: 0 12px; border-radius: 999px; border: 0; font-size: 12px; font-weight: ${range === k ? 700 : 500}; background: ${range === k ? 'var(--pill-bg)' : 'transparent'}; color: ${range === k ? 'var(--pill-text)' : 'var(--muted)'}`}>${l}</button>`)}</div>`;
 }
 
+// ---- recommended templates (New dashboard, before anything is built)
+// A small sample drawing of each widget type. It shows the kind of chart, not real figures.
+const THUMB = { P: 'var(--cta)', Q: '#7584FF', O: '#F0A63A', C: '#3FC1C9', G: 'var(--pos)', N: 'var(--neu)', R: 'var(--neg)', T: 'var(--track)', L: 'var(--label)' };
+function Thumb({ type, params = {} }) {
+  const { P, Q, O, C, G, N, R, T, L } = THUMB;
+  const hbars = (rows) => rows.map(([wd, c], i) => html`<rect x="8" y=${10 + i * 13} width=${wd} height="8" rx="4" fill=${c} />`);
+  const stacked = (rows, x0 = 8) => rows.map(([a, b, c], i) => html`<g><rect x=${x0} y=${10 + i * 13} width=${a} height="8" rx="2" fill=${G} /><rect x=${x0 + a + 1.5} y=${10 + i * 13} width=${b} height="8" rx="2" fill=${N} /><rect x=${x0 + a + b + 3} y=${10 + i * 13} width=${c} height="8" rx="2" fill=${R} /></g>`);
+  const line = (ys, c) => html`<polyline fill="none" stroke=${c} stroke-width="2.2" stroke-linejoin="round" stroke-linecap="round" points=${ys.map((y, i) => `${8 + i * (80 / (ys.length - 1))},${y}`).join(' ')} />`;
+  const vbars = (hs, hot) => hs.map((h, i) => html`<rect x=${8 + i * (80 / hs.length)} y=${48 - h} width=${80 / hs.length - 2} height=${h} rx="1.5" fill=${P} opacity=${hot === undefined || hot === i ? 1 : 0.35} />`);
+  const base = html`<line x1="8" x2="88" y1="48.5" y2="48.5" stroke="var(--border)" />`;
+  let body = null;
+  if (type === 'kpis') body = [P, G, R].map((c, i) => html`<g><rect x=${8 + i * 28} y="12" width="24" height="32" rx="6" fill=${T} /><rect x=${13 + i * 28} y="20" width="14" height="7" rx="2" fill=${c} /><rect x=${13 + i * 28} y="33" width="10" height="3" rx="1.5" fill=${L} opacity="0.55" /></g>`);
+  else if (type === 'share_of_voice') body = hbars([[76, P], [50, Q], [28, N]]);
+  else if (type === 'sentiment_by_campaign') body = stacked([[30, 32, 14], [20, 28, 10], [12, 22, 6]]);
+  else if (type === 'trend') body = params.splitBy === 'sentiment' ? [base, line([34, 30, 32, 22, 26, 18, 22], G), line([24, 26, 20, 24, 16, 20, 14], N), line([44, 42, 44, 36, 41, 30, 38], R)]
+    : params.splitBy === 'campaign' ? [base, line([38, 30, 34, 18, 24, 14, 20], P), line([42, 40, 36, 38, 30, 34, 28], Q), line([46, 44, 45, 40, 43, 39, 41], O)]
+    : params.splitBy === 'channel' ? [base, line([36, 28, 32, 20, 26, 16, 22], Q), line([42, 38, 40, 32, 36, 30, 31], O), line([46, 45, 42, 44, 40, 42, 38], C)]
+    : [base, ...vbars([14, 20, 16, 30, 36, 24, 18, 22])];
+  else if (type === 'channel_mix') body = hbars([[72, Q], [54, O], [36, C]]);
+  else if (type === 'peak_hours') body = [base, ...vbars([4, 3, 6, 10, 16, 22, 30, 36, 28, 20, 14, 8], 7)];
+  else if (type === 'top_sources') body = [0, 1, 2].map((i) => html`<g><circle cx="13" cy=${14 + i * 13} r="4.5" fill=${[P, Q, O][i]} /><rect x="22" y=${11.5 + i * 13} width=${[40, 32, 36][i]} height="5" rx="2.5" fill=${L} opacity="0.55" /><rect x=${[74, 78, 80][i]} y=${11.5 + i * 13} width=${[14, 10, 8][i]} height="5" rx="2.5" fill=${T} /></g>`);
+  else if (type === 'top_posts') body = [0, 1].map((i) => html`<g><rect x=${8 + i * 42} y="10" width="38" height="36" rx="6" fill="none" stroke="var(--border)" /><circle cx=${15 + i * 42} cy="18" r="3" fill=${L} opacity="0.55" /><rect x=${21 + i * 42} y="16" width="12" height="4" rx="2" fill=${params.sentiment === 'negative' ? R : params.sentiment === 'positive' ? G : [G, N][i]} /><rect x=${13 + i * 42} y="26" width="28" height="3" rx="1.5" fill=${L} opacity="0.45" /><rect x=${13 + i * 42} y="32" width="22" height="3" rx="1.5" fill=${L} opacity="0.45" /><rect x=${13 + i * 42} y="38" width="14" height="3" rx="1.5" fill=${P} /></g>`);
+  else if (type === 'topic_tracker') body = [[0, 1, 2].map((i) => html`<rect x="8" y=${12.5 + i * 13} width=${[16, 12, 14][i]} height="3" rx="1.5" fill=${L} opacity="0.55" />`), stacked([[22, 26, 8], [14, 20, 6], [8, 14, 4]], 28)];
+  return html`<svg aria-hidden="true" viewBox="0 0 96 56" style="display: block; width: 100%; height: auto; border-radius: 8px; background: var(--surface2)">${body}</svg>`;
+}
+
+const RANGE_LABEL = Object.fromEntries(RANGES);
+function Templates({ onPick }) {
+  const t = useData('/api/dashboard-templates');
+  const list = t.data?.templates || [];
+  if (t.loading && !t.data) return html`<${Loading} label="Loading recommended dashboards" />`;
+  // Without templates (the list could not be read, or there are none), the plain prompt to start is shown.
+  if (!list.length) return html`<div class="glass" style="border-radius: 22px; padding: 40px 24px; text-align: center; display: flex; flex-direction: column; align-items: center; gap: 10px">
+    <div style="font-family: var(--font-d); font-weight: 700; font-size: 20px">Your dashboard appears here</div>
+    <p style="margin: 0; max-width: 460px; font-size: 13px; line-height: 1.5; color: var(--muted)">Describe what you need, or let the agent ask about your objective and background. You can edit the widgets before saving.</p>
+  </div>`;
+  // A card is one button: sample charts on top, then the name and what the dashboard is for.
+  return html`<div style="display: flex; flex-direction: column; gap: 14px">
+    <div>
+      <h2 style="margin: 0; font-family: var(--font-d); font-weight: 700; font-size: 20px; letter-spacing: -0.02em">Recommended dashboards</h2>
+      <p style="margin: 4px 0 0; font-size: 13px; line-height: 1.5; color: var(--muted)">Pick one to open it with your data, then edit and save. The charts on the cards are samples.</p>
+    </div>
+    <ul class="tpl-grid" aria-label="Recommended dashboards">
+      ${list.map((x) => html`<li><button type="button" class="glass tpl-card" aria-label=${`Use the template ${x.title}. ${x.objective}`} onClick=${() => onPick(x)}>
+        <span class="tpl-charts">${x.widgets.slice(0, 4).map((w) => html`<span title=${w.title}><${Thumb} type=${w.type} params=${w.params} /></span>`)}</span>
+        <span class="tpl-name">${x.title}</span>
+        <span class="tpl-desc">${x.objective}</span>
+        <span class="tpl-meta">${x.widgets.length} charts · ${RANGE_LABEL[x.range] || x.range}</span>
+      </button></li>`)}
+    </ul>
+  </div>`;
+}
+
 // ---- builder
 export function DashboardNew() {
   const { status, lang, notify, navigate } = useApp();
@@ -332,7 +424,11 @@ export function DashboardNew() {
   <h1 style=${H1}>New dashboard</h1>
   <${DashTabs} current="/dashboards/new" />
   <div style="display: flex; flex-wrap: wrap; gap: 16px; align-items: flex-start">
-    <aside class="glass rail-float" aria-label="Dashboard builder" style="flex: 1 1 320px; max-width: 400px; border-radius: 22px; padding: 16px; box-sizing: border-box; display: flex; flex-direction: column; gap: 14px; position: sticky; top: 16px; max-height: calc(100vh - 32px); overflow-y: auto">
+    <aside class="glass rail-float" aria-label="Build my own" style="flex: 1 1 320px; max-width: 400px; border-radius: 22px; padding: 16px; box-sizing: border-box; display: flex; flex-direction: column; gap: 14px; position: sticky; top: 16px; max-height: calc(100vh - 32px); overflow-y: auto">
+      <div>
+        <h2 style="margin: 0; font-family: var(--font-d); font-weight: 700; font-size: 20px; letter-spacing: -0.02em">Build my own</h2>
+        <p style="margin: 4px 0 0; font-size: 13px; line-height: 1.5; color: var(--muted)">Describe the dashboard you need and it is built from your data.</p>
+      </div>
       <div role="tablist" aria-label="How to build" style="display: flex; gap: 4px; padding: 4px; border-radius: 999px; background: var(--chip)">${tabBtn('prompt', 'Describe it')}${tabBtn('interview', 'Guide me')}</div>
       ${!aiOn ? html`<p style="margin: 0; font-size: 13px; color: var(--muted)">The builder needs an AI key (npm run setup).</p>` : mode === 'prompt' ? html`
         <form onSubmit=${(e) => { e.preventDefault(); if (prompt.trim()) build([{ role: 'user', content: prompt.trim() }], 'prompt'); }} style="display: flex; flex-direction: column; gap: 10px">
@@ -358,12 +454,13 @@ export function DashboardNew() {
     </aside>
 
     <section aria-label="Preview" style="flex: 999 1 560px; min-width: 0; display: flex; flex-direction: column; gap: 14px">
-      ${!spec ? html`<div class="glass" style="border-radius: 22px; padding: 40px 24px; text-align: center; display: flex; flex-direction: column; align-items: center; gap: 10px">
-        <div style="font-family: var(--font-d); font-weight: 700; font-size: 20px">${busy ? 'Building your dashboard…' : 'Your dashboard appears here'}</div>
-        <p style="margin: 0; max-width: 460px; font-size: 13px; line-height: 1.5; color: var(--muted)">${busy ? 'Picking widgets for your objective and filling them with your data.' : 'Describe what you need, or let the agent ask about your objective and background. You can edit the widgets before saving.'}</p>
-        ${busy ? html`<span class="spinner" style="width: 22px; height: 22px"></span>` : null}
-      </div>` : html`
+      ${!spec && busy ? html`<div class="glass" style="border-radius: 22px; padding: 40px 24px; text-align: center; display: flex; flex-direction: column; align-items: center; gap: 10px">
+        <div style="font-family: var(--font-d); font-weight: 700; font-size: 20px">Building your dashboard…</div>
+        <p style="margin: 0; max-width: 460px; font-size: 13px; line-height: 1.5; color: var(--muted)">Picking widgets for your objective and filling them with your data.</p>
+        <span class="spinner" style="width: 22px; height: 22px"></span>
+      </div>` : !spec ? html`<${Templates} onPick=${({ id, ...s }) => { setSpec(s); setRange(s.range); }} />` : html`
         <div class="glass" style="border-radius: 22px; padding: 18px; display: flex; flex-direction: column; gap: 10px">
+          <button type="button" class="link-btn" style="align-self: flex-start" onClick=${() => setSpec(null)}>← All templates</button>
           <label style="display: flex; flex-direction: column; gap: 4px; font-size: 12px; color: var(--muted)">Dashboard name
             <input type="text" value=${spec.title} maxlength="80" onInput=${(e) => setSpec({ ...spec, title: e.currentTarget.value })} style="height: 40px; padding: 0 12px; border-radius: 12px; border: 1px solid var(--border); background: var(--surface2); color: var(--text); font-family: var(--font-d); font-size: 18px; font-weight: 700" /></label>
           ${spec.objective ? html`<p style="margin: 0; font-size: 13px; line-height: 1.5"><b>Objective.</b> ${spec.objective}</p>` : null}

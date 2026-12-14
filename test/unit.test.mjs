@@ -840,3 +840,61 @@ test('AI client: quick answers turn reasoning off, step down for a model that re
   await assert.rejects(() => ai.complete({ model: 'bad', messages, quick: true }), (e) => e.upstream === 400 && e.status === 502);
   assert.deepEqual(of('bad'), [{ enabled: false }, { effort: 'low' }, null]);
 });
+
+test('dashboard templates: six, fitted to the brand roles, and every one is a valid spec', async () => {
+  const { dashboardTemplates, validateSpec, WIDGETS, TEMPLATE_MAX } = await import('../src/server/dashboards.mjs');
+  const camps = [{ id: 1, name: 'BYD', role: 'own' }, { id: 2, name: 'Wuling', role: 'competitor' }, { id: 3, name: 'Chery', role: 'competitor' }, { id: 4, name: 'EV policy', role: null }];
+  const ids = camps.map((c) => c.id);
+
+  const full = dashboardTemplates(camps);
+  assert.equal(TEMPLATE_MAX, 6);
+  assert.deepEqual(full.map((t) => t.id), ['brand-vs-competitors', 'crisis-watch', 'campaign-tracker', 'news-coverage', 'social-listening', 'key-voices']);
+  for (const t of full) {
+    const { id, ...spec } = t;
+    assert.ok(t.title && t.background, `${id} has a name and a background`);
+    assert.ok(t.objective.length >= 40 && t.objective.length <= 110, `${id} has a short description (${t.objective.length} characters)`);
+    assert.ok(t.widgets.length >= 4 && t.widgets.length <= 6, `${id} has 4 to 6 charts`);
+    assert.ok(t.widgets.every((w) => WIDGETS[w.type] && w.title && w.why), `${id} uses known widgets, each with a title and a reason`);
+    assert.deepEqual(validateSpec(spec, ids), spec, `${id} passes validation unchanged`);
+  }
+  assert.equal(full[0].title, 'BYD vs competitors');
+  assert.match(full[0].objective, /BYD with Wuling and Chery/);
+  assert.ok(full.find((t) => t.id === 'crisis-watch').widgets.every((w) => w.params.scope === 'own'));
+  assert.ok(full.find((t) => t.id === 'news-coverage').widgets.every((w) => w.params.channels.join() === '3,4,5,8,9,10' && w.params.scope === 'brands'));
+  assert.ok(full.find((t) => t.id === 'social-listening').widgets.every((w) => w.params.channels.join() === '1,2,6,7,11'));
+
+  // No brand roles: the comparison gives way to the sentiment health check, and everything covers all campaigns.
+  const plain = dashboardTemplates(camps.map((c) => ({ ...c, role: null })));
+  assert.deepEqual(plain.map((t) => t.id), ['crisis-watch', 'campaign-tracker', 'news-coverage', 'social-listening', 'key-voices', 'sentiment-health']);
+  assert.ok(plain.every((t) => t.widgets.every((w) => w.params.scope === 'all')));
+  assert.match(plain[0].objective, /your campaigns/);
+  // An own brand without competitors: no comparison, own-brand scope elsewhere.
+  const solo = dashboardTemplates([camps[0], camps[3]]);
+  assert.equal(solo.length, 6);
+  assert.ok(!solo.some((t) => t.id === 'brand-vs-competitors'));
+  assert.ok(solo.find((t) => t.id === 'key-voices').widgets.every((w) => w.params.scope === 'own'));
+});
+
+test('pool: work runs three at a time, a free worker takes the next item, and stop ends the run', async () => {
+  const { runPool } = await import('../public/pool.mjs');
+  const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+  // Item 1 is slow; the others are quick. With three workers, 4 to 7 must start while 1 is still running.
+  let live = 0, most = 0; const started = [], finished = [];
+  await runPool([1, 2, 3, 4, 5, 6, 7], 3, async (x) => {
+    started.push(x); live++; most = Math.max(most, live);
+    await sleep(x === 1 ? 60 : 5);
+    live--; finished.push(x);
+  });
+  assert.equal(most, 3);
+  assert.deepEqual(started, [1, 2, 3, 4, 5, 6, 7]);
+  assert.equal(finished[finished.length - 1], 1, 'the slow item finishes last and held nothing up');
+  assert.equal(finished.length, 7);
+  // Stop on the first result: nothing new starts, the two still running finish.
+  let stop = false; const ran = [];
+  await runPool([1, 2, 3, 4, 5, 6, 7, 8, 9], 3, async (x) => { await sleep(5); ran.push(x); stop = true; }, () => stop);
+  assert.deepEqual(ran.slice().sort(), [1, 2, 3]);
+  // Fewer items than workers, and an empty list.
+  const few = []; await runPool(['a'], 3, async (x) => { few.push(x); });
+  assert.deepEqual(few, ['a']);
+  await runPool([], 3, async () => { throw new Error('never called'); });
+});

@@ -3,6 +3,7 @@
 import { html, useApp, useData, qs, api, fmtN, fmtUsd, useState, useEffect, useRef, safeUrl, SENT_TONE } from '../lib.mjs';
 import { Loading, ErrorBox, Empty, DataNote, CampTag, PostTime, LangTag } from '../components.mjs';
 import { FilterBar, DashTabs } from '../header.mjs';
+import { runPool } from '../pool.mjs';
 
 const SITE = { youtube: 'YouTube', tiktok: 'TikTok', instagram: 'Instagram', facebook: 'Facebook', file: 'X' };
 const H1 = 'margin: 0; font-family: var(--font-d); font-weight: 800; font-size: 36px; letter-spacing: -0.025em; line-height: 1.15';
@@ -11,6 +12,7 @@ const CARD = 'border-radius: 20px; padding: 18px; min-width: 0; display: flex; f
 const LABEL = 'font-size: 11px; font-weight: 700; letter-spacing: .06em; text-transform: uppercase; color: var(--label)';
 const chip = (tone) => { const c = SENT_TONE[tone] || SENT_TONE.null; return `padding: 2px 10px; border-radius: 999px; font-size: 11px; font-weight: 700; background: ${c[0]}; color: ${c[1]}; white-space: nowrap`; };
 const cents = (n) => (n < 0.005 ? 'under 1 cent' : fmtUsd(n));
+const SUMMARISE_PARALLEL = 3; // videos worked on together by "Summarise all"
 
 // The summary of one analysed video: paragraph, key points, what is said about monitored campaigns, topics.
 function Summary({ s, t, campaigns = [], compact = false }) {
@@ -107,14 +109,17 @@ export function VideoNews() {
   const waiting = d.videos.filter((x) => x.state === 'none' || x.state === 'transcribed');
   const one = async (id) => { await api(`/api/ai/video/${encodeURIComponent(id)}`, { method: 'POST', body: { lang } }); };
   const summarise = async (id) => { setBusyId(id); try { await one(id); } catch (e) { notify({ msg: e.message }); } finally { setBusyId(null); v.reload(); } };
+  // Three videos at a time: each worker takes the next video as soon as it is free, so one long video does not
+  // hold the others up. Stop, a used-up allowance, a rate limit or a missing key ends all three.
   const all = async () => {
-    stop.current = false; setJob({ done: 0, total: waiting.length });
+    stop.current = false;
+    const total = waiting.length;
+    setJob({ done: 0, total });
     let done = 0, failed = 0;
-    for (const x of waiting) {
-      if (stop.current) break;
-      try { await one(x.id); } catch (e) { failed++; if (e.status === 402 || e.status === 429 || e.status === 503) { notify({ msg: e.message }); break; } }
-      done++; setJob({ done, total: waiting.length });
-    }
+    await runPool(waiting, SUMMARISE_PARALLEL, async (x) => {
+      try { await one(x.id); } catch (e) { failed++; if ((e.status === 402 || e.status === 429 || e.status === 503) && !stop.current) { stop.current = true; notify({ msg: e.message }); } }
+      done++; setJob({ done, total });
+    }, () => stop.current);
     setJob(null); v.reload();
     notify({ msg: `${fmtN(done - failed)} ${done - failed === 1 ? 'video' : 'videos'} summarised${failed ? `, ${fmtN(failed)} could not be read` : ''}.` });
   };

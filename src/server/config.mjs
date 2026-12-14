@@ -87,6 +87,9 @@ export function loadConfig(env = process.env) {
     // Short dashboard answers (summary cards, peak paragraphs, the dashboard builder) skip the model's hidden
     // reasoning, which is most of their wait. AI_QUICK_ANSWERS=0 lets the model reason first again.
     quickAnswers: (env.AI_QUICK_ANSWERS ?? '1') !== '0',
+    // Peak and dip paragraphs are written in the background once a chart has drawn, so a hover shows them at
+    // once. AI_PREWRITE_PEAKS=0 goes back to writing each one on first hover.
+    prewritePeaks: (env.AI_PREWRITE_PEAKS ?? '1') !== '0',
     // AI spend allowance in USD; usage is counted down from it. Can be changed in the app.
     aiBudgetUsd: Math.min(10000, Math.max(0.5, Number(env.AI_BUDGET_USD) || 10)),
     // Brand roles by campaign name until someone sets them in the app: the user's own brand and its competitors.

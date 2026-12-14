@@ -75,6 +75,28 @@ still reasons, or starts to, so they need "off"), so the client tries off, then 
 what each model accepted. Reports, agent answers, tagging, video and translation are unchanged.
 `AI_QUICK_ANSWERS=0` turns it off.
 
+**Work done side by side.** Two places run AI calls three at a time instead of one after another:
+
+- *Peak and dip paragraphs.* Once a chart has drawn and its period is fully loaded, the paragraphs for its marked
+  points are asked for in the background, so a hover shows the AI paragraph at once. A paragraph already saved
+  comes back free; a new one is a short call on the fast model (about $0.0006 measured). To leave room in the AI
+  rate limit (`AI_RATE_PER_MIN`, default 20) for what the user asks for, at most 6 points per chart and 10
+  requests a minute are pre-written; the rest are written on first hover as before. It waits while the tab is
+  hidden, pauses a minute on a rate limit, stops when the allowance is used up, and does not run in the builder
+  or in edit mode. `AI_PREWRITE_PEAKS=0` turns it off.
+- *Video news, "Summarise all".* Three videos are worked on together; each worker takes the next video as soon
+  as it is free. Stop, a used-up allowance or a rate limit ends all three.
+
+**Dashboard templates.** Before anything is built, the New dashboard page shows six recommended dashboards
+(`GET /api/dashboard-templates`), three to a row, each a card with sample charts, a name and a one-line
+description: brand vs competitors, crisis watch, campaign or launch tracker, news media coverage, social media
+listening and key voices. They are ordinary dashboard specs built from the widget catalog and fitted to the
+account: names in the text come from its campaigns, and when there is no own brand with competitors a sentiment
+health check takes the comparison's place. Clicking a card opens it filled with real data, ready to rename,
+edit and save; "All templates" goes back. No AI call is made. The sample charts on the cards are drawings of
+the chart type, not figures. The panel beside them, "Build my own", is the AI builder (describe it, or be
+guided by questions).
+
 Data flow: the server keeps **one combined stream of all your campaigns' mentions** in a local SQLite table
 (`src/server/sync.mjs`). The first time a period is opened it pages DXT360 back to the start of that period in the
 background (the page shows progress); after that it only fetches the newest page about once a minute and stops at

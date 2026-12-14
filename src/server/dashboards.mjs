@@ -59,6 +59,100 @@ export function validateSpec(raw, knownCampaignIds) {
   };
 }
 
+// ---- recommended templates
+// Ready-made dashboards for the New dashboard page. Each is an ordinary spec built from the catalog above, so it
+// previews on real data and can be edited and saved like any other; no AI is involved. TEMPLATE_MAX are offered.
+// They are fitted to the account: names in the text come from its campaigns, and "brand vs competitors" needs
+// campaigns with both roles; without them the sentiment health check takes its place.
+export const TEMPLATE_MAX = 6;
+const joinNames = (xs, max = 4) => { const a = xs.slice(0, max); if (xs.length > max) a.push(`${xs.length - max} more`); return a.length <= 1 ? a.join('') : `${a.slice(0, -1).join(', ')} and ${a[a.length - 1]}`; };
+
+export function dashboardTemplates(campaigns) {
+  const own = campaigns.filter((c) => c.role === 'own'), rivals = campaigns.filter((c) => c.role === 'competitor');
+  const hasOwn = own.length > 0, hasRivals = rivals.length > 0;
+  const me = hasOwn ? 'own' : 'all'; // the brand's own campaigns, or every campaign when no brand is set
+  const field = hasOwn && hasRivals ? 'brands' : me; // the brand together with its competitors
+  const brand = hasOwn ? joinNames(own.map((c) => c.name)) : 'your campaigns';
+  const rivalNames = joinNames(rivals.map((c) => c.name));
+  const w = (type, title, why, params = {}, width) => ({ type, title, why, ...(width ? { width } : {}), params });
+  const list = [
+    { id: 'brand-vs-competitors', when: hasOwn && hasRivals, title: `${brand} vs competitors`, range: '7d',
+      objective: `Compare ${brand} with ${rivalNames} on volume, tone and key voices.`,
+      background: 'For the weekly brand review: where the brand stands against its competitors and what moved.',
+      widgets: [
+        w('kpis', 'Headline numbers', 'The size and tone of the whole conversation.', { scope: 'brands' }, 'full'),
+        w('share_of_voice', 'Share of voice', 'Who gets the most attention.', { scope: 'brands' }),
+        w('sentiment_by_campaign', 'Sentiment by brand', 'How the tone differs from brand to brand.', { scope: 'brands' }),
+        w('trend', 'Mentions by brand', 'When each brand rose or fell.', { scope: 'brands', splitBy: 'campaign' }),
+        w('top_sources', 'Widest-reach sources', 'The accounts and outlets carrying the conversation.', { scope: 'brands', sortBy: 'reach' }),
+        w('top_posts', 'Most engaging posts', 'What people reacted to most.', { scope: 'brands', sortBy: 'engagement' }),
+      ] },
+    { id: 'crisis-watch', title: 'Crisis watch', range: '7d',
+      objective: `Spot negative coverage of ${brand} early: how much, when it peaks and who drives it.`,
+      background: 'For the PR team on watch: decide whether something needs a response today.',
+      widgets: [
+        w('kpis', 'Headline numbers', 'How large the negative side is.', { scope: me }, 'full'),
+        w('trend', 'Sentiment over time', 'When the negative line rises.', { scope: me, splitBy: 'sentiment' }),
+        w('top_posts', 'Negative posts with the widest reach', 'The posts most people may have seen.', { scope: me, sortBy: 'reach', sentiment: 'negative' }),
+        w('top_sources', 'Most active sources', 'Who is posting most, with their negative counts.', { scope: me, sortBy: 'mentions' }),
+        w('channel_mix', 'Where it is happening', 'Which channels carry the conversation.', { scope: me, group: 'all' }),
+        w('peak_hours', 'Time of day', 'The hours when the conversation is busiest.', { scope: me }),
+      ] },
+    { id: 'campaign-tracker', title: 'Campaign or launch tracker', range: '30d',
+      objective: `Measure how a campaign or launch for ${brand} lands: volume, tone, channels and top posts.`,
+      background: 'For the marketing team after a launch: what worked, where, and who amplified it.',
+      widgets: [
+        w('kpis', 'Headline numbers', 'Volume, tone and engagement for the period.', { scope: me }, 'full'),
+        w('trend', 'Mentions per day', 'The lift around the launch and how long it lasted.', { scope: me, splitBy: 'none' }),
+        w('channel_mix', 'Channels', 'Where the campaign was picked up.', { scope: me, group: 'all' }),
+        w('top_sources', 'Widest-reach sources', 'Who amplified it.', { scope: me, sortBy: 'reach' }),
+        w('top_posts', 'Most engaging posts', 'The content that worked best.', { scope: me, sortBy: 'engagement' }),
+      ] },
+    { id: 'news-coverage', title: 'News media coverage', range: '7d',
+      objective: 'Coverage in online news, print, TV, radio, blogs and forums: top outlets and widest-reach stories.',
+      background: 'For media relations: who covered the brand this week and how.',
+      widgets: [
+        w('kpis', 'Headline numbers', 'Coverage volume and tone in news media.', { scope: field, channels: MAINSTREAM }, 'full'),
+        w('channel_mix', 'Media types', 'Online news against print, TV, radio, blogs and forums.', { scope: field, channels: MAINSTREAM, group: 'mainstream' }),
+        w('top_sources', 'Outlets with the most stories', 'The outlets writing most often.', { scope: field, channels: MAINSTREAM, sortBy: 'mentions' }),
+        w('trend', 'Stories by media type', 'When coverage came, by media type.', { scope: field, channels: MAINSTREAM, splitBy: 'channel' }),
+        w('top_posts', 'Stories with the widest reach', 'The stories most people may have seen.', { scope: field, channels: MAINSTREAM, sortBy: 'reach' }),
+      ] },
+    { id: 'social-listening', title: 'Social media listening', range: '7d',
+      objective: 'What people say on X, Facebook, Instagram, YouTube and TikTok: platforms, timing and top posts.',
+      background: 'For the social media team: plan posting times and pick up the conversations worth joining.',
+      widgets: [
+        w('kpis', 'Headline numbers', 'Volume, tone and engagement on social media.', { scope: field, channels: SOCIAL }, 'full'),
+        w('channel_mix', 'Platforms', 'Which platforms carry the conversation.', { scope: field, channels: SOCIAL, group: 'social' }),
+        w('peak_hours', 'Time of day', 'When people post.', { scope: field, channels: SOCIAL }),
+        w('trend', 'Posts by platform', 'How each platform moved.', { scope: field, channels: SOCIAL, splitBy: 'channel' }),
+        w('top_posts', 'Most engaging posts', 'What people reacted to most.', { scope: field, channels: SOCIAL, sortBy: 'engagement' }),
+      ] },
+    { id: 'key-voices', title: 'Key voices', range: '30d',
+      objective: 'Who shapes the conversation: the widest-reach and most active sources, and what they posted.',
+      background: 'For outreach planning: who to brief, thank or watch.',
+      widgets: [
+        w('top_sources', 'Widest reach', 'The voices most people may have seen.', { scope: field, sortBy: 'reach' }),
+        w('top_sources', 'Most active', 'The voices posting most often.', { scope: field, sortBy: 'mentions' }),
+        w('channel_mix', 'Where they post', 'The channels these voices use.', { scope: field, group: 'all' }),
+        w('top_posts', 'Posts with the widest reach', 'What the biggest voices said.', { scope: field, sortBy: 'reach' }),
+      ] },
+    { id: 'sentiment-health', title: 'Sentiment health check', range: '30d',
+      objective: `Track the tone around ${brand}: how it moves and what drives the positive and negative sides.`,
+      background: 'For the monthly reputation review.',
+      widgets: [
+        w('kpis', 'Headline numbers', 'The sentiment split and net sentiment.', { scope: me }, 'full'),
+        w('trend', 'Sentiment over time', 'When the tone shifted.', { scope: me, splitBy: 'sentiment' }),
+        w('sentiment_by_campaign', 'Sentiment by campaign', 'Which campaigns lift or drag the tone.', { scope: field }),
+        w('channel_mix', 'Channels', 'Where the conversation takes place.', { scope: me, group: 'all' }),
+        w('top_posts', 'Top positive posts', 'What people praise.', { scope: me, sortBy: 'engagement', sentiment: 'positive' }),
+        w('top_posts', 'Top negative posts', 'What people criticise.', { scope: me, sortBy: 'engagement', sentiment: 'negative' }),
+      ] },
+  ];
+  const ids = campaigns.map((c) => c.id);
+  return list.filter((t) => t.when !== false).slice(0, TEMPLATE_MAX).map(({ id, when, ...spec }) => ({ id, ...validateSpec(spec, ids) }));
+}
+
 // ---- computing widgets
 function scoped(items, params, campaigns) {
   let ids = null;

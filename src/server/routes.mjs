@@ -13,7 +13,7 @@ import { registerPublicApi, ENDPOINTS, MAX_MESSAGES } from './publicapi.mjs';
 import { EVENTS as WEBHOOK_EVENTS, checkWebhookUrl } from './webhooks.mjs';
 import { createTranslator, TARGETS as TRANSLATE_TARGETS, MAX_CHARS as TRANSLATE_MAX_CHARS } from './translate.mjs';
 import { ENTITY_GROUPS, aggregateEntities, aggregateObjects } from './tagger.mjs';
-import { WIDGETS, SCOPES, UNAVAILABLE, validateSpec, computeWidget, builderContext, detectEvents, bucketSummary, detectSentimentEvents, sentimentDrivers, pointItems, pointContext } from './dashboards.mjs';
+import { WIDGETS, SCOPES, UNAVAILABLE, validateSpec, computeWidget, builderContext, dashboardTemplates, detectEvents, bucketSummary, detectSentimentEvents, sentimentDrivers, pointItems, pointContext } from './dashboards.mjs';
 
 const LANG_NAMES = { EN: 'English', ID: 'Bahasa Indonesia', MY: 'Bahasa Melayu', TH: 'Thai' };
 const SORTS = ['newest', 'oldest', 'reach', 'engagement'];
@@ -171,7 +171,7 @@ export function createApi({ config, dxt, ai, store, cache, sync, log, hooks, gat
   r.get('/api/status', async (req, res, { sources }) => {
     sendJson(res, 200, {
       dxt360: { configured: dxt.configured(), source: sources.DXT360_USERNAME && sources.DXT360_PASSWORD && sources.DXT360_API_KEY ? sources.DXT360_API_KEY : null },
-      openrouter: { configured: ai.configured(), source: sources.OPENROUTER_API_KEY || null, model: config.model, models: config.allowedModels },
+      openrouter: { configured: ai.configured(), source: sources.OPENROUTER_API_KEY || null, model: config.model, models: config.allowedModels, prewrite: config.prewritePeaks },
       demo: config.demo, tz: config.tz, retentionDays: config.retentionDays, sync: sync.status(rangeStart('today', config.tz)),
       // The account name is a setting; the client number comes from the DXT360 sign-in (known once it has signed in).
       account: { name: store.kvGet('accountName') ?? config.accountName, clientId: dxt.account?.()?.clientId ?? null },
@@ -565,6 +565,9 @@ export function createApi({ config, dxt, ai, store, cache, sync, log, hooks, gat
   });
   // The catalog, for "Add widget".
   r.get('/api/dashboard-widgets', async (req, res) => sendJson(res, 200, { widgets: Object.entries(WIDGETS).map(([type, w]) => ({ type, ...w })), scopes: SCOPES }));
+
+  // Recommended templates for the New dashboard page (no AI): ready-made specs fitted to this account's brand roles.
+  r.get('/api/dashboard-templates', async (req, res) => sendJson(res, 200, { templates: dashboardTemplates(await campaignsWithRoles()) }));
 
   // Dashboard builder: from a description, or by interviewing the user about objective and background.
   // The AI answers with a question or a dashboard spec; the spec is validated before it reaches the page.

@@ -2,7 +2,7 @@
 import { html, useApp, useData, qs, api, fmtN, fmtCompact, useState, useEffect, useRef, useNarrow } from '../lib.mjs';
 import { Loading, ErrorBox, Empty, DataNote } from '../components.mjs';
 import { FilterBar, DashTabs } from '../header.mjs';
-import { EventBox, DriverBox } from './dashboards.mjs';
+import { EventBox, DriverBox, usePrewritePoints } from './dashboards.mjs';
 
 const LOCALE = { EN: 'en-GB', ID: 'id-ID', MY: 'ms-MY', TH: 'th-TH' };
 const GREET = {
@@ -36,9 +36,12 @@ function issueHref(label, terms) {
   return `/my-data?${qs({ q })}`;
 }
 
-function Trend({ trend, tz, net, latest }) {
+function Trend({ trend, tz, net, latest, ready }) {
   const { range, campaignIds, lang, status, navigate } = useApp();
   const aiOn = status?.openrouter?.configured;
+  // The AI paragraphs for the marked points are written in the background once the period has fully loaded.
+  const reqOf = (e) => ({ range, campaigns: campaignIds, lang, key: e.key, kind: e.kind });
+  usePrewritePoints([...(trend.events || []), ...(trend.sentimentEvents || [])].map(reqOf), Boolean(ready && aiOn && status.openrouter.prewrite !== false));
   const [hover, setHover] = useState(null);
   // Clicking a marked point opens My Data on the posts of that day or hour (sentiment markers also filter by
   // that sentiment). On a touch screen the first tap shows the summary box and the second opens the posts.
@@ -102,7 +105,7 @@ function Trend({ trend, tz, net, latest }) {
             style=${`position: absolute; z-index: 2; left: ${p.x}%; top: ${p.y}%; width: 26px; height: 26px; margin: -13px 0 0 -13px; padding: 0; border: 0; border-radius: 999px; background: transparent; cursor: pointer; display: flex; align-items: center; justify-content: center`}>
             <span aria-hidden="true" style=${`width: 14px; height: 14px; border-radius: 999px; background: var(--pop); box-shadow: 0 0 0 2.5px ${up ? 'var(--pos)' : 'var(--neg)'}; display: flex; align-items: center; justify-content: center; font-size: 8px; line-height: 1; color: ${up ? 'var(--pos)' : 'var(--neg)'}`}>${up ? '▲' : '▼'}</span>
           </button>`; })}
-        ${hover !== null && trend.events?.[hover] && mPts[trend.events[hover].index] ? html`<${EventBox} e=${trend.events[hover]} d=${{ unit: trend.unit, series: [{}] }} aiOn=${aiOn} req=${{ range, campaigns: campaignIds, lang, key: trend.events[hover].key, kind: trend.events[hover].kind }} left=${mPts[trend.events[hover].index].x} top=${mPts[trend.events[hover].index].y} />` : null}
+        ${hover !== null && trend.events?.[hover] && mPts[trend.events[hover].index] ? html`<${EventBox} e=${trend.events[hover]} d=${{ unit: trend.unit, series: [{}] }} aiOn=${aiOn} req=${reqOf(trend.events[hover])} left=${mPts[trend.events[hover].index].x} top=${mPts[trend.events[hover].index].y} />` : null}
         ${mPts.map((p, i) => html`<div aria-hidden="true" style=${`position: absolute; left: ${p.x}%; top: ${p.y}%; width: 0; height: 0`}>
           <span style="position: absolute; left: -5px; top: -5px; width: 10px; height: 10px; border-radius: 999px; background: var(--peri); box-shadow: 0 0 0 2px var(--pop)"></span>
           ${showLabel(i) ? html`<span style="position: absolute; left: -20px; width: 40px; top: -26px; text-align: center; font-size: 11px; font-weight: 700; font-variant-numeric: tabular-nums">${fmtCompact(p.v)}</span>` : null}
@@ -122,7 +125,7 @@ function Trend({ trend, tz, net, latest }) {
             style=${`position: absolute; z-index: 2; left: ${p.x}%; top: ${p.y}%; width: 26px; height: 26px; margin: -13px 0 0 -13px; padding: 0; border: 0; border-radius: 999px; background: transparent; cursor: pointer; display: flex; align-items: center; justify-content: center`}>
             <span aria-hidden="true" style=${`width: 14px; height: 14px; border-radius: 999px; background: var(--pop); box-shadow: 0 0 0 2.5px ${pos ? 'var(--pos)' : 'var(--neg)'}; display: flex; align-items: center; justify-content: center; font-size: 8px; line-height: 1; color: ${pos ? 'var(--pos)' : 'var(--neg)'}`}>${pos ? '▲' : '▼'}</span>
           </button>`; })}
-        ${sHover !== null && trend.sentimentEvents?.[sHover] && sPts[trend.sentimentEvents[sHover].index] ? html`<${DriverBox} e=${trend.sentimentEvents[sHover]} unit=${trend.unit} aiOn=${aiOn} req=${{ range, campaigns: campaignIds, lang, key: trend.sentimentEvents[sHover].key, kind: trend.sentimentEvents[sHover].kind }} left=${sPts[trend.sentimentEvents[sHover].index].x} top=${sPts[trend.sentimentEvents[sHover].index].y} />` : null}
+        ${sHover !== null && trend.sentimentEvents?.[sHover] && sPts[trend.sentimentEvents[sHover].index] ? html`<${DriverBox} e=${trend.sentimentEvents[sHover]} unit=${trend.unit} aiOn=${aiOn} req=${reqOf(trend.sentimentEvents[sHover])} left=${sPts[trend.sentimentEvents[sHover].index].x} top=${sPts[trend.sentimentEvents[sHover].index].y} />` : null}
         ${sPts.map((p, i) => html`<div aria-hidden="true" style=${`position: absolute; left: ${p.x}%; top: ${p.y}%; width: 0; height: 0`}>
           <span style=${`position: absolute; left: -5px; top: -5px; width: 10px; height: 10px; border-radius: 999px; background: ${p.c}; box-shadow: 0 0 0 2px var(--pop)`}></span>
           ${showSLabel(i) ? html`<span style=${`position: absolute; left: -24px; width: 48px; top: ${p.v < 0 ? '8px' : '-26px'}; text-align: center; font-size: 11px; font-weight: 700; font-variant-numeric: tabular-nums; color: ${p.tc}`}>${signed(p.v)}</span>` : null}
@@ -252,6 +255,6 @@ export function Home() {
       ${tile('Engagements', fmtN(o.totals.socialEngagement), `across ${fmtN(o.totals.socialPosts)} social posts`, 'var(--accent-text)')}
       ${tile('Highest reach', w ? fmtCompact(w.reach) : '–', w ? `${w.author} · ${fmtN(w.count)} mentions` : '')}
     </div>
-    <${Trend} trend=${o.trend} tz=${tz} net=${net} latest=${range === 'today' && o.latest ? hm(o.latest, tz) : null} />
+    <${Trend} trend=${o.trend} tz=${tz} net=${net} ready=${data.meta.complete} latest=${range === 'today' && o.latest ? hm(o.latest, tz) : null} />
     <p style="margin: 0; font-size: 12px; color: var(--label)">Data: DXT360 My Data, ${fmtN(o.total)} mentions${span ? ` captured ${span.replace(/^Today · /, 'today ')}` : ''}, synced ${data.meta.syncedAt ? hm(data.meta.syncedAt, tz) : '–'} ${tzName}${o.totals.untimed ? `. ${fmtN(o.totals.untimed)} mentions have no time and are left out of the trend lines` : ''}.</p>`}`;
 }
