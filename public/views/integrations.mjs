@@ -1,6 +1,7 @@
 // Setup sections for the public API, the AI connector and webhooks. Keys and signing secrets are shown once,
 // when created; after that only a short prefix (keys) or nothing (secrets) is shown.
 import { html, useApp, useData, api, useState, useEffect, fmtN } from '../lib.mjs';
+import { PostTime, LangTag } from '../components.mjs';
 
 const H2 = 'margin: 0; font-family: var(--font-d); font-weight: 700; font-size: 19px; letter-spacing: -0.02em';
 const SUB = 'margin: 4px 0 0; font-size: 13px; color: var(--muted)';
@@ -262,7 +263,7 @@ export function VideoProgrammes() {
 
 // Lemon8: an extra source read from Lemon8's public pages, by keyword, into the campaigns.
 export function Lemon8Source() {
-  const { notify } = useApp();
+  const { notify, tz } = useApp();
   const l = useData('/api/lemon8');
   const [words, setWords] = useState({});
   const [regions, setRegions] = useState(null);
@@ -301,7 +302,7 @@ export function Lemon8Source() {
     ${d.posts?.length ? html`<div>
       <div style="font-size: 12px; font-weight: 700; color: var(--muted); margin-bottom: 6px">Newest Lemon8 posts held</div>
       <div style="display: flex; flex-direction: column; gap: 6px">${d.posts.map((p) => html`<div style="display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 10px; padding: 8px 12px; border-radius: 12px; background: var(--surface2); border: 1px solid var(--border); font-size: 13px">
-        <span style="color: var(--label); font-variant-numeric: tabular-nums; white-space: nowrap">${when(p.publishedAt).replace(/,.*$/, '')} ${new Date(p.publishedAt).getFullYear()}</span>
+        <span style="display: inline-flex; align-items: center; gap: 6px; color: var(--label); font-variant-numeric: tabular-nums; white-space: nowrap"><${PostTime} at=${p.publishedAt} tz=${tz} /><${LangTag} m=${{ lang: p.lang, channelId: 12 }} /></span>
         <a href=${/^https:\/\//.test(p.url || '') ? p.url : '#'} target="_blank" rel="noopener noreferrer" style="flex: 1 1 260px; min-width: 0; font-weight: 600; color: var(--text); overflow-wrap: anywhere">${p.title || 'Untitled post'}</a>
         <span style="color: var(--muted)">${p.author}</span>
         <span style="color: var(--muted)">${d.campaigns.filter((c) => p.campaignIds.includes(c.id)).map((c) => c.name).join(', ')}</span>

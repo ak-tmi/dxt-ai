@@ -1,5 +1,6 @@
 // Small shared UI pieces in the Orbital style.
 import { html, initials, CHANNEL_COLOR, SENT_TONE, fmtCompact, fmtN, pct, useApp, useEffect, useState, api } from './lib.mjs';
+import { timeAgo, langInfo } from './text.mjs';
 
 const P = {
   home: 'M3 11 12 3l9 8v10a1 1 0 0 1-1 1h-5v-7H9v7H4a1 1 0 0 1-1-1z',
@@ -35,6 +36,40 @@ export function Avatar({ name, channelId, src, size = 32 }) {
 }
 
 // Campaign roles: the user's own brand, a competitor, or a topic campaign (no role).
+// One shared timer re-draws every relative time on the page, so "5 minutes ago" does not go stale while a page
+// stays open.
+const tickers = new Set();
+let tickTimer = null;
+function useTick() {
+  const [, set] = useState(0);
+  useEffect(() => {
+    const f = () => set((n) => n + 1);
+    tickers.add(f);
+    tickTimer ||= setInterval(() => { for (const x of tickers) x(); }, 30000);
+    return () => { tickers.delete(f); if (!tickers.size) { clearInterval(tickTimer); tickTimer = null; } };
+  }, []);
+}
+
+// When a post was published, as "5 minutes ago" / "3 hours ago" / "2 days ago". The exact date and time is the
+// tooltip, and with `exact` it is also written out after the relative time (the post detail panel).
+export function PostTime({ at, tz, none = '–', exact = false }) {
+  useTick();
+  const ms = typeof at === 'number' ? at : Date.parse(at);
+  if (!at || !Number.isFinite(ms)) return none;
+  const abs = new Intl.DateTimeFormat('en-GB', { timeZone: tz, day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }).format(new Date(ms));
+  const rel = timeAgo(ms);
+  return html`<time datetime=${new Date(ms).toISOString()} title=${`${abs}${tz ? ` (${tz})` : ''}`} style="white-space: nowrap">${!rel ? abs : exact ? `${rel} · ${abs}` : rel}</time>`;
+}
+
+// The language of a post as a small tag (ID, EN, TH…), with the language's name as the tooltip. Nothing is shown
+// when the source gives no usable language. `full` writes the name instead of the code.
+export function LangTag({ m, full = false, pill = false }) {
+  const l = langInfo(m?.lang, m?.channelId);
+  if (!l) return null;
+  const title = `Language: ${l.name || l.code}${l.guess ? ' (taken from the Lemon8 edition the post was read from)' : ''}`;
+  return html`<span class=${pill ? 'lang-tag lang-tag-pill' : 'lang-tag'} title=${title} aria-label=${title}>${full && l.name ? l.name : l.code}</span>`;
+}
+
 export const ROLE_LABEL = { own: 'Your brand', competitor: 'Competitor' };
 const STAR = html`<svg aria-hidden="true" width="10" height="10" viewBox="0 0 24 24" fill="currentColor"><path d="m12 2 3 6.9 7.5.7-5.7 5 1.7 7.4L12 18.3 5.5 22l1.7-7.4-5.7-5 7.5-.7z"/></svg>`;
 export function roleStyle(role) {

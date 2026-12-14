@@ -162,7 +162,7 @@ export function computeWidget(w, items, { campaigns, range, tz, search }) {
       const key = w.params.sortBy === 'reach' ? 'reach' : 'engagement';
       const pool = w.params.sentiment && w.params.sentiment !== 'any' ? list.filter((m) => m.sentiment === w.params.sentiment) : list;
       const rows = pool.slice().sort((a, b) => (b.metrics[key] || 0) - (a.metrics[key] || 0) || (b.publishedAt || '').localeCompare(a.publishedAt || '')).slice(0, 6)
-        .map((m) => ({ id: m.id, author: m.author, channel: m.channel, channelId: m.channelId, avatar: m.avatar, title: m.title, text: (m.text || '').slice(0, 260), url: m.url, sentiment: m.sentiment, publishedAt: m.publishedAt, engagement: m.metrics.engagement || 0, reach: m.metrics.reach || 0, campaignIds: m.campaignIds }));
+        .map((m) => ({ id: m.id, author: m.author, channel: m.channel, channelId: m.channelId, avatar: m.avatar, title: m.title, text: (m.text || '').slice(0, 260), url: m.url, sentiment: m.sentiment, publishedAt: m.publishedAt, lang: m.lang || null, engagement: m.metrics.engagement || 0, reach: m.metrics.reach || 0, campaignIds: m.campaignIds }));
       return { ...base, data: { rows, pool: pool.length } };
     }
     case 'topic_tracker': {

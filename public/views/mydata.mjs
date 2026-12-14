@@ -1,6 +1,6 @@
 // My Data, ported from the canvas list board (Main.dc.html): filter rail, hero strip, toolbar, mention rows, pager.
 import { html, useApp, useData, qs, api, fmtN, fmtCompact, useState, useEffect, useRef, useMemo, useOutside, CHANNELS, CHANNEL_COLOR, safeUrl, SENT_TONE, initials, pref, useNarrow } from '../lib.mjs';
-import { Loading, ErrorBox, Empty, Avatar, DataNote, CampTag, roleStyle, ROLE_LABEL } from '../components.mjs';
+import { Loading, ErrorBox, Empty, Avatar, DataNote, CampTag, roleStyle, ROLE_LABEL, PostTime, LangTag } from '../components.mjs';
 import { toParagraphs } from '../text.mjs';
 import { VideoAnalysis } from './video.mjs';
 
@@ -93,7 +93,6 @@ function GalleryCard({ m, q, on, onPick }) {
   const { tz, campaigns, t } = useApp();
   const tone = SENT_TONE[m.sentiment] || SENT_TONE.null;
   const camps = campsOf(m, campaigns);
-  const hm = m.publishedAt ? new Intl.DateTimeFormat('en-GB', { timeZone: tz, hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }).format(new Date(m.publishedAt)) : '–';
   const hasImg = Boolean(safeUrl(m.image));
   return html`<article class="glass card" style=${`border-radius: 20px; display: flex; outline: 2px solid ${on ? 'var(--accent-text)' : 'transparent'}`}>
     <button type="button" onClick=${onPick} aria-pressed=${on} style="flex: 1; min-width: 0; text-align: left; background: transparent; border: 0; color: inherit; padding: 10px; border-radius: 20px; display: flex; flex-direction: column; gap: 8px">
@@ -101,7 +100,7 @@ function GalleryCard({ m, q, on, onPick }) {
       <span style="display: flex; align-items: center; gap: 6px; min-width: 0; padding: 0 2px">
         <${Avatar} name=${m.author} channelId=${m.channelId} src=${m.avatar} size=${22} />
         <span style="font-size: 12px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap">${m.author}</span>
-        <span style="margin-left: auto; flex: none; font-size: 11px; color: var(--muted); font-variant-numeric: tabular-nums">${hm}</span>
+        <span style="margin-left: auto; flex: none; display: inline-flex; align-items: center; gap: 5px; font-size: 11px; color: var(--muted); font-variant-numeric: tabular-nums"><${LangTag} m=${m} /><${PostTime} at=${m.publishedAt} tz=${tz} /></span>
       </span>
       ${hasImg && (m.title || m.text) ? html`<span style="font-size: 13px; font-weight: 700; line-height: 1.35; padding: 0 2px; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden"><${Highlight} text=${m.title || m.text} q=${q} /></span>` : null}
       ${m.title && m.text ? html`<span style="font-size: 12px; line-height: 1.45; color: var(--muted); padding: 0 2px; white-space: pre-wrap; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden"><${Highlight} text=${m.text} q=${q} /></span>` : null}
@@ -172,7 +171,6 @@ function Detail({ m, q, onClose, onDelete, onExclude }) {
   const { tz, campaigns, t, notify, openAgent } = useApp();
   const tone = SENT_TONE[m.sentiment] || SENT_TONE.null;
   const camps = campsOf(m, campaigns);
-  const when = m.publishedAt ? new Intl.DateTimeFormat('en-GB', { timeZone: tz, day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }).format(new Date(m.publishedAt)) : 'No time';
   const url = safeUrl(m.url);
   const copy = async () => { try { await navigator.clipboard.writeText(m.url); notify({ msg: 'Link copied.' }); } catch { notify({ msg: 'Copy failed.' }); } };
   const act = 'height: 34px; padding: 0 12px; border-radius: 999px; border: 1px solid var(--border); background: var(--surface2); color: var(--text); font-size: 12px; font-weight: 600; display: inline-flex; align-items: center; gap: 6px; box-sizing: border-box';
@@ -209,7 +207,7 @@ function Detail({ m, q, onClose, onDelete, onExclude }) {
       <${Avatar} name=${m.author} channelId=${m.channelId} src=${m.avatar} size=${40} />
       <div style="min-width: 0; flex: 1">
         <div style="font-size: 15px; font-weight: 700; overflow: hidden; text-overflow: ellipsis; white-space: nowrap">${m.author}</div>
-        <div style="font-size: 12px; color: var(--label)">${m.handle ? `${m.handle} · ` : ''}${when}</div>
+        <div style="font-size: 12px; color: var(--label)">${m.handle ? `${m.handle} · ` : ''}<${PostTime} at=${m.publishedAt} tz=${tz} none="No time" exact /></div>
       </div>
       <button type="button" onClick=${onClose} aria-label="Close detail" style="flex: none; width: 40px; height: 40px; border-radius: 999px; border: 1px solid var(--border); background: transparent; color: var(--text); display: inline-flex; align-items: center; justify-content: center"><svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M18 6 6 18M6 6l12 12"/></svg></button>
     </div>
@@ -225,7 +223,7 @@ function Detail({ m, q, onClose, onDelete, onExclude }) {
     <div style="display: flex; flex-wrap: wrap; gap: 6px">
       <span style="display: inline-flex; align-items: center; gap: 4px; padding: 3px 10px; border-radius: 999px; background: var(--chip); color: var(--muted); font-size: 11px; font-weight: 600">${CH_ICON[m.channelId] || null}${m.channel}</span>
       ${m.type ? html`<span style="padding: 3px 10px; border-radius: 999px; background: var(--chip); color: var(--muted); font-size: 11px; font-weight: 600">${m.type}</span>` : null}
-      ${m.lang ? html`<span style="padding: 3px 10px; border-radius: 999px; background: var(--chip); color: var(--muted); font-size: 11px; font-weight: 600">${m.lang.toUpperCase()}</span>` : null}
+      <${LangTag} m=${m} full pill />
     </div>
     ${m.title ? html`<h2 style="margin: 0; font-family: var(--font-d); font-weight: 700; font-size: 21px; letter-spacing: -0.02em; line-height: 1.3"><${Highlight} text=${m.title} q=${q} /></h2>` : null}
     <div style="display: flex; flex-direction: column; gap: 10px">${paras.map((para) => html`<p style="margin: 0; font-size: 15px; line-height: 1.6; white-space: pre-wrap; overflow-wrap: anywhere"><${Highlight} text=${para} q=${q} /></p>`)}</div>
@@ -564,7 +562,6 @@ export function MyData() {
       ${error ? html`<${ErrorBox} error=${error} onRetry=${reload} />` : loading && !data ? html`<${Loading} />` : !rows.length ? html`<${Empty} title=${t.noData} body="Change the filters, the period or the campaigns." />` : view === 'gallery' ? html`<div style="display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 230px), 1fr)); gap: 14px">${rows.map((m) => html`<${GalleryCard} m=${m} q=${f.q} on=${m.id === openId} onPick=${() => setOpenId(m.id === openId ? null : m.id)} />`)}</div>` : rows.map((m) => {
         const tone = SENT_TONE[m.sentiment] || SENT_TONE.null;
         const camps = campsOf(m, campaigns);
-        const when = m.publishedAt ? new Intl.DateTimeFormat('en-GB', { timeZone: tz, day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }).format(new Date(m.publishedAt)) : 'No time';
         // Clicking a row (not one of its links, buttons or the checkbox) opens it in the detail panel.
         const pick = (e) => { if (e.target.closest('a, button, input, select, label, [role=menu]')) return; setOpenId(m.id === openId ? null : m.id); };
         return html`<article class="glass row" tabindex="0" aria-current=${m.id === openId ? 'true' : null} onClick=${pick} onKeyDown=${(e) => { if (e.key === 'Enter' && e.target === e.currentTarget) setOpenId(m.id === openId ? null : m.id); }} style=${`border-radius: 20px; padding: 16px; display: flex; flex-wrap: wrap; gap: 14px 18px; align-items: flex-start; cursor: pointer; ${m.id === openId ? 'outline: 2px solid var(--accent-text);' : sel.includes(m.id) ? 'outline: 1px solid var(--accent-text);' : ''}`}>
@@ -575,8 +572,8 @@ export function MyData() {
               <span style="font-size: 13px; font-weight: 700; color: var(--text)">${m.author}</span>
               ${m.handle ? html`<span>${m.handle}</span>` : null}
               <span style="display: inline-flex; align-items: center; gap: 4px; padding: 2px 8px; border-radius: 999px; background: var(--chip); color: var(--muted); font-size: 11px; font-weight: 500">${CH_ICON[m.channelId] || null}${m.channel}</span>
-              ${m.lang ? html`<span title="Mention language" style="padding: 2px 7px; border-radius: 6px; border: 1px solid var(--border); color: var(--muted); font-size: 10px; font-weight: 700; letter-spacing: 0.04em">${m.lang.toUpperCase()}</span>` : null}
-              <span style="margin-left: auto; font-variant-numeric: tabular-nums">${when}</span>
+              <${LangTag} m=${m} />
+              <span style="margin-left: auto; font-variant-numeric: tabular-nums"><${PostTime} at=${m.publishedAt} tz=${tz} none="No time" /></span>
             </div>
             ${m.title ? html`<a href=${safeUrl(m.url)} target="_blank" rel="noopener noreferrer" style="font-size: 15px; font-weight: 700; line-height: 1.35; color: var(--text)"><${Highlight} text=${m.title} q=${f.q} /></a>` : null}
             <p style="margin: 0; font-size: 13px; line-height: 1.6; color: var(--muted); white-space: pre-wrap; overflow-wrap: anywhere; display: -webkit-box; -webkit-line-clamp: 4; -webkit-box-orient: vertical; overflow: hidden"><${Highlight} text=${m.text} q=${f.q} /></p>

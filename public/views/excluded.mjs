@@ -1,6 +1,6 @@
 // Excluded accounts, ported from the canvas board (ExcludedAccounts.dc.html), on live data.
 import { html, useApp, useData, api, useState, CHANNELS, CHANNEL_COLOR, initials } from '../lib.mjs';
-import { Loading, ErrorBox, Avatar } from '../components.mjs';
+import { Loading, ErrorBox, Avatar, PostTime, LangTag } from '../components.mjs';
 import { SubNav, useSideCounts } from './mydata.mjs';
 
 const EX_CHANNELS = [2, 1, 6, 11, 7, 3];
@@ -94,7 +94,7 @@ export function Excluded() {
               <${Avatar} name=${x.author} channelId=${x.channelId} src=${x.flaggedMention?.avatar} size=${36} />
               <div style="min-width: 0"><div style="font-weight: 700; color: var(--text)">${x.author}</div><div style="font-size: 12px; color: var(--label)">${CHANNELS[x.channelId]}${x.handle ? ` · ${x.handle}` : ''}</div></div></div></td>
             <td style="padding: 14px"><div style="color: var(--text); font-weight: 500">${x.reason || html`<span style="color: var(--label)">No reason given</span>`}</div>
-              ${x.flaggedMention ? html`<div style="margin-top: 6px; padding: 8px 10px; border-radius: 10px; background: var(--chip); font-size: 12px; color: var(--muted); line-height: 1.45"><span style="color: var(--label)">Flagged post · ${x.flaggedMention.publishedAt ? fmt(x.flaggedMention.publishedAt) : '–'}${x.flaggedMention.campaignIds?.length ? ` · ${campName(x.flaggedMention.campaignIds[0])}` : ''}</span><br /><span>${x.flaggedMention.title}</span></div>` : null}</td>
+              ${x.flaggedMention ? html`<div style="margin-top: 6px; padding: 8px 10px; border-radius: 10px; background: var(--chip); font-size: 12px; color: var(--muted); line-height: 1.45"><span style="color: var(--label)">Flagged post · <${PostTime} at=${x.flaggedMention.publishedAt} tz=${tz} />${x.flaggedMention.campaignIds?.length ? ` · ${campName(x.flaggedMention.campaignIds[0])}` : ''} <${LangTag} m=${x.flaggedMention} /></span><br /><span>${x.flaggedMention.title}</span></div>` : null}</td>
             <td style="padding: 14px; white-space: nowrap; color: var(--muted)">You</td>
             <td style="padding: 14px; white-space: nowrap; color: var(--muted); font-variant-numeric: tabular-nums">${fmt(new Date(x.createdAt).toISOString())}</td>
             <td style="padding: 14px; text-align: right; white-space: nowrap"><button type="button" onClick=${() => include(x)} style="height: 34px; padding: 0 14px; border-radius: 999px; border: 1px solid var(--border); background: transparent; color: var(--accent-text); font-size: 12px; font-weight: 700">${t.includeAgain}</button></td></tr>`)}</tbody>

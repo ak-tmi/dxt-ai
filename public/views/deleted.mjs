@@ -1,6 +1,6 @@
 // Deleted posts, ported from the canvas board (DeletedPosts.dc.html), on live data.
 import { html, useApp, useData, api, useState, CHANNELS, CHANNEL_ORDER, CHANNEL_COLOR, SENT_TONE, initials, safeUrl } from '../lib.mjs';
-import { Loading, ErrorBox, Avatar, CampTag } from '../components.mjs';
+import { Loading, ErrorBox, Avatar, CampTag, PostTime, LangTag } from '../components.mjs';
 import { SubNav, useSideCounts } from './mydata.mjs';
 
 const RESTORE_ICON = html`<svg aria-hidden="true" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12a9 9 0 1 0 3-6.7L3 8"/><path d="M3 3v5h5"/></svg>`;
@@ -89,7 +89,7 @@ export function Deleted() {
             return html`<tr style=${`border-top: 1px solid var(--border); vertical-align: top; background: ${on ? 'var(--cta-soft)' : 'transparent'}`}>
               <td style="padding: 16px 6px 14px 14px"><button type="button" role="checkbox" aria-checked=${on} aria-label=${`Select post by ${x.author}`} onClick=${() => { setSel(on ? sel.filter((s) => s !== x.id) : [...sel, x.id]); setConfirm(false); }} style=${`width: 22px; height: 22px; padding: 0; border-radius: 6px; border: 1.5px solid ${c.bd}; background: ${c.bg}; color: var(--on-cta); display: inline-flex; align-items: center; justify-content: center; box-sizing: border-box`}>${CHECK(c.op)}</button></td>
               <td class="cell-wide" style="padding: 14px; min-width: 360px">
-                <div style="font-size: 12px; color: var(--label); font-variant-numeric: tabular-nums">Posted ${m.publishedAt ? fmt(Date.parse(m.publishedAt)) : '–'}</div>
+                <div style="font-size: 12px; color: var(--label); font-variant-numeric: tabular-nums">Posted <${PostTime} at=${m.publishedAt} tz=${tz} /> <${LangTag} m=${m} /></div>
                 ${m.title ? html`<div style="margin-top: 4px; font-weight: 700; color: var(--text)">${m.title}</div>` : null}
                 <p style="margin: 4px 0 0; color: var(--text); line-height: 1.55; white-space: pre-wrap; display: -webkit-box; -webkit-line-clamp: 4; -webkit-box-orient: vertical; overflow: hidden">${m.text}</p>
                 ${safeUrl(m.url) ? html`<a href=${safeUrl(m.url)} target="_blank" rel="noopener noreferrer" style="display: block; margin-top: 6px; font-size: 12px; color: var(--info-text); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 420px">${m.url}</a>` : null}

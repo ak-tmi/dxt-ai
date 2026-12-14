@@ -105,6 +105,8 @@ input,select,textarea{font:inherit;color:var(--text)}
 
 /* Chips and pills */
 .chip{display:inline-flex;align-items:center;gap:5px;padding:2px 9px;border-radius:999px;background:var(--chip);color:var(--muted);font-size:11px;font-weight:600;white-space:nowrap}
+.lang-tag{display:inline-block;flex:none;padding:1px 6px;border-radius:6px;border:1px solid var(--border);color:var(--muted);font-size:10px;font-weight:700;letter-spacing:.04em;line-height:1.5;white-space:nowrap;font-variant-numeric:normal}
+.lang-tag-pill{padding:3px 10px;border-radius:999px;border:0;background:var(--chip);font-size:11px;font-weight:600;letter-spacing:0;line-height:inherit}
 .chip-cta{background:var(--cta-soft);color:var(--accent-text)}
 .pill{display:inline-flex;align-items:center;padding:3px 10px;border-radius:999px;font-size:11px;font-weight:700}
 .pill-ok{background:var(--pos-soft);color:var(--pos-text)} .pill-bad{background:var(--neg-soft);color:var(--neg-text)}

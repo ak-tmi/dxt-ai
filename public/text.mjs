@@ -93,3 +93,44 @@ export function toParagraphs(text, { max = 320, target = 260 } = {}) {
   }
   return out;
 }
+
+// ---- post time and language, as shown on posts
+
+// How long ago a post was published: "5 minutes ago", "3 hours ago", "2 days ago", then weeks, months and years.
+// Whole units, rounded down. A time slightly in the future (a clock that is a little off) reads "just now"; one
+// further ahead, or no valid time, gives '' so the caller shows the date instead.
+export function timeAgo(at, now = Date.now()) {
+  const t = typeof at === 'number' ? at : Date.parse(at);
+  if (!Number.isFinite(t)) return '';
+  const s = Math.floor((now - t) / 1000);
+  if (s < -60) return '';
+  if (s < 60) return 'just now';
+  const min = Math.floor(s / 60), h = Math.floor(min / 60), d = Math.floor(h / 24);
+  const say = (n, unit) => `${n} ${unit}${n === 1 ? '' : 's'} ago`;
+  if (min < 60) return say(min, 'minute');
+  if (h < 24) return say(h, 'hour');
+  if (d < 14) return say(d, 'day');
+  if (d < 30) return say(Math.floor(d / 7), 'week');
+  if (d < 365) return say(Math.floor(d / 30), 'month');
+  return say(Math.floor(d / 365), 'year');
+}
+
+// Codes that mean "no language": undetermined, no words, and the private codes X uses for posts that hold only
+// media, mentions, hashtags or a few characters (qme, qam, qht, qst…).
+const NO_LANG = new Set(['und', 'zxx', 'mul', 'mis', 'none', 'null', 'unknown']);
+// Lemon8 posts carry the edition they were read from, not a detected language; only editions with one main
+// language are turned into a tag.
+const LEMON8_EDITION = { th: 'th', id: 'id', vn: 'vi', jp: 'ja' };
+let langNames = null;
+// The language tag for a post: { code: 'ID', name: 'Indonesian', guess } or null when there is nothing to show.
+export function langInfo(code, channelId) {
+  let c = String(code ?? '').trim().toLowerCase().replace(/_/g, '-');
+  const guess = Number(channelId) === 12;
+  if (guess) c = LEMON8_EDITION[c] || '';
+  if (!/^[a-z]{2,3}(-[a-z0-9]{2,8}){0,2}$/.test(c) || NO_LANG.has(c) || /^q[a-t][a-z]$/.test(c)) return null;
+  try { c = Intl.getCanonicalLocales(c)[0].toLowerCase(); } catch { return null; }
+  let name = '';
+  try { langNames ||= new Intl.DisplayNames(['en'], { type: 'language' }); name = langNames.of(c) || ''; } catch { /* code only */ }
+  if (name.toLowerCase() === c) name = '';
+  return { code: c.split('-')[0].toUpperCase(), name, guess };
+}

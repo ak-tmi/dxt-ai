@@ -1,6 +1,6 @@
 // Key Influencers, ported from the canvas board (KeyInfluencers.dc.html), counted from the loaded mentions.
 import { html, useApp, useData, qs, api, fmtN, fmtCompact, useState, useEffect, CHANNELS, CHANNEL_COLOR, initials, pref, safeUrl, SENT_TONE } from '../lib.mjs';
-import { Loading, ErrorBox, Empty, DataNote, Avatar, CampTag } from '../components.mjs';
+import { Loading, ErrorBox, Empty, DataNote, Avatar, CampTag, PostTime, LangTag } from '../components.mjs';
 import { FilterBar, DashTabs } from '../header.mjs';
 
 const LOCALE = { EN: 'en-GB', ID: 'id-ID', MY: 'ms-MY', TH: 'th-TH' };
@@ -27,7 +27,6 @@ function SamplePost({ id, label }) {
   if (failed) return html`<div style=${`${box}; font-size: 12px; color: var(--muted)`}>The post could not be loaded.</div>`;
   if (!m) return html`<div style=${`${box}; min-height: 96px; font-size: 12px; color: var(--muted)`} role="status">Loading the post…</div>`;
   const tone = SENT_TONE[m.sentiment] || SENT_TONE.null;
-  const when = m.publishedAt ? new Intl.DateTimeFormat('en-GB', { timeZone: tz, day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }).format(new Date(m.publishedAt)) : '';
   const text = String(m.text || '').replace(/\s+/g, ' ').trim(), title = String(m.title || '').trim();
   // A title that only repeats the start of the text is shown once.
   const body = title && text.toLowerCase().replace(/^["“' ]+/, '').startsWith(title.toLowerCase().slice(0, 40)) ? '' : text;
@@ -37,7 +36,8 @@ function SamplePost({ id, label }) {
     ${title ? html`<span style="font-size: 13px; font-weight: 700; line-height: 1.4; overflow: hidden; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow-wrap: anywhere">${title}</span>` : null}
     ${body || !title ? html`<span style=${`font-size: 13px; line-height: 1.5; color: var(--muted); overflow: hidden; display: -webkit-box; -webkit-line-clamp: ${title ? 2 : 4}; -webkit-box-orient: vertical; overflow-wrap: anywhere`}>${body || text || 'No text in this post.'}</span>` : null}
     <span style="display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; font-size: 11px; color: var(--label); font-variant-numeric: tabular-nums">
-      <span>${when}</span>
+      ${m.publishedAt ? html`<${PostTime} at=${m.publishedAt} tz=${tz} />` : null}
+      <${LangTag} m=${m} />
       ${m.sentiment ? html`<span style=${`padding: 1px 8px; border-radius: 999px; font-weight: 700; background: ${tone[0]}; color: ${tone[1]}`}>${t[m.sentiment] || m.sentiment}</span>` : null}
       ${m.metrics?.engagement ? html`<span>${fmtN(m.metrics.engagement)} engagements</span>` : null}
       ${m.metrics?.views ? html`<span>${fmtCompact(m.metrics.views)} views</span>` : null}

@@ -1,7 +1,7 @@
 // Custom dashboards: a builder (describe it, or let the agent interview you about objective and background)
 // with a live preview on real data, and the saved dashboard view with an edit mode.
 import { html, useApp, useData, api, qs, fmtN, fmtCompact, pct, useState, useEffect, useRef, useOutside, CHANNELS, CHANNEL_COLOR, SENT_TONE, safeUrl, useNarrow } from '../lib.mjs';
-import { Loading, ErrorBox, Avatar, CampTag, DataNote } from '../components.mjs';
+import { Loading, ErrorBox, Avatar, CampTag, DataNote, PostTime, LangTag } from '../components.mjs';
 import { DashTabs } from '../header.mjs';
 
 const H1 = 'margin: 0; font-family: var(--font-d); font-weight: 800; font-size: 36px; letter-spacing: -0.025em; line-height: 1.15';
@@ -200,9 +200,8 @@ function TopSources({ d, sortBy }) {
 function TopPosts({ d, sortBy }) {
   const { tz, campaigns } = useApp();
   if (!d.rows.length) return html`<p class="muted small">No posts match in this period.</p>`;
-  const when = (iso) => (iso ? new Intl.DateTimeFormat('en-GB', { timeZone: tz, day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }).format(new Date(iso)) : '–');
   return html`<div style="display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 300px), 1fr)); gap: 10px">${d.rows.map((m) => { const tone = SENT_TONE[m.sentiment] || SENT_TONE.null; const url = safeUrl(m.url); const c = campaigns.filter((x) => m.campaignIds.includes(x.id))[0]; return html`<article style="padding: 12px; border-radius: 14px; background: var(--surface2); border: 1px solid var(--border); display: flex; flex-direction: column; gap: 8px; min-width: 0">
-    <div style="display: flex; align-items: center; gap: 8px"><${Avatar} name=${m.author} channelId=${m.channelId} src=${m.avatar} size=${26} /><span style="flex: 1; min-width: 0"><span style="display: block; font-size: 12px; font-weight: 700; overflow: hidden; text-overflow: ellipsis; white-space: nowrap">${m.author}</span><span style="font-size: 11px; color: var(--label)">${m.channel} · ${when(m.publishedAt)}</span></span><span style=${`padding: 2px 8px; border-radius: 999px; font-size: 11px; font-weight: 700; background: ${tone[0]}; color: ${tone[1]}`}>${m.sentiment || '–'}</span></div>
+    <div style="display: flex; align-items: center; gap: 8px"><${Avatar} name=${m.author} channelId=${m.channelId} src=${m.avatar} size=${26} /><span style="flex: 1; min-width: 0"><span style="display: block; font-size: 12px; font-weight: 700; overflow: hidden; text-overflow: ellipsis; white-space: nowrap">${m.author}</span><span style="display: flex; align-items: center; gap: 5px; font-size: 11px; color: var(--label)"><span style="overflow: hidden; text-overflow: ellipsis; white-space: nowrap">${m.channel} · <${PostTime} at=${m.publishedAt} tz=${tz} /></span><${LangTag} m=${m} /></span></span><span style=${`padding: 2px 8px; border-radius: 999px; font-size: 11px; font-weight: 700; background: ${tone[0]}; color: ${tone[1]}`}>${m.sentiment || '–'}</span></div>
     <p style="margin: 0; font-size: 13px; line-height: 1.45; display: -webkit-box; -webkit-line-clamp: 4; -webkit-box-orient: vertical; overflow: hidden">${m.title ? html`<b>${m.title}</b> ` : null}${m.text}</p>
     <div style="display: flex; align-items: center; gap: 8px; margin-top: auto; font-size: 12px; color: var(--muted); font-variant-numeric: tabular-nums">${c ? html`<${CampTag} c=${c} />` : null}<span style="margin-left: auto"><b style="color: var(--text)">${sortBy === 'reach' ? fmtCompact(m.reach) : fmtN(m.engagement)}</b> ${sortBy === 'reach' ? 'reach' : 'engagement'}</span>${url ? html`<a href=${url} target="_blank" rel="noopener noreferrer" style="color: var(--accent-text); font-weight: 600">Open</a>` : null}</div>
   </article>`; })}</div>`;

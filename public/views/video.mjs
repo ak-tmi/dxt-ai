@@ -1,7 +1,7 @@
 // Video: what is said in a video (the block in a post's detail panel), and the Video news page, which lists the
 // videos of the news programmes chosen in Setup with their summaries and a written briefing.
 import { html, useApp, useData, qs, api, fmtN, fmtUsd, useState, useEffect, useRef, safeUrl, SENT_TONE } from '../lib.mjs';
-import { Loading, ErrorBox, Empty, DataNote, CampTag } from '../components.mjs';
+import { Loading, ErrorBox, Empty, DataNote, CampTag, PostTime, LangTag } from '../components.mjs';
 import { FilterBar, DashTabs } from '../header.mjs';
 
 const SITE = { youtube: 'YouTube', tiktok: 'TikTok', instagram: 'Instagram', facebook: 'Facebook', file: 'X' };
@@ -119,7 +119,6 @@ export function VideoNews() {
     notify({ msg: `${fmtN(done - failed)} ${done - failed === 1 ? 'video' : 'videos'} summarised${failed ? `, ${fmtN(failed)} could not be read` : ''}.` });
   };
   const writeDigest = async (refresh) => { setDBusy(true); try { setDigest(await api('/api/ai/video-news/digest', { method: 'POST', body: { range: r, campaigns: campaignIds, lang, refresh } })); } catch (e) { notify({ msg: e.message }); } finally { setDBusy(false); } };
-  const when = (iso) => (iso ? new Intl.DateTimeFormat('en-GB', { timeZone: tz, day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }).format(new Date(iso)) : '');
   const kpi = (label, n, sub) => html`<div class="glass" style="flex: 1 1 150px; min-width: 0; border-radius: 18px; padding: 14px 16px"><div style="font-size: 12px; color: var(--muted)">${label}</div><div style="font-family: var(--font-d); font-weight: 700; font-size: 26px; letter-spacing: -0.03em; font-variant-numeric: tabular-nums">${fmtN(n)}</div>${sub ? html`<div style="font-size: 11px; color: var(--label)">${sub}</div>` : null}</div>`;
   const byId = new Map(campaigns.map((c) => [c.id, c]));
 
@@ -162,7 +161,7 @@ export function VideoNews() {
           ${x.length ? html`<span style="position: absolute; right: 6px; bottom: 6px; padding: 1px 6px; border-radius: 6px; background: rgba(5, 10, 22, .78); color: #fff; font-size: 11px; font-weight: 700; font-variant-numeric: tabular-nums">${x.length}</span>` : null}
         </a>
         <div style="flex: 1 1 300px; min-width: 0; display: flex; flex-direction: column; gap: 8px">
-          <div style="display: flex; flex-wrap: wrap; align-items: center; gap: 6px; font-size: 12px; color: var(--label)"><b style="color: var(--text)">${x.programme}</b><span>${when(x.publishedAt)}</span><span style=${chip(st[1])}>${st[0]}</span>${x.campaigns.map((c) => (byId.get(c.id) ? html`<${CampTag} c=${byId.get(c.id)} />` : null))}</div>
+          <div style="display: flex; flex-wrap: wrap; align-items: center; gap: 6px; font-size: 12px; color: var(--label)"><b style="color: var(--text)">${x.programme}</b>${x.publishedAt ? html`<${PostTime} at=${x.publishedAt} tz=${tz} />` : null}<${LangTag} m=${x} /><span style=${chip(st[1])}>${st[0]}</span>${x.campaigns.map((c) => (byId.get(c.id) ? html`<${CampTag} c=${byId.get(c.id)} />` : null))}</div>
           <h3 style="margin: 0; font-size: 15px; font-weight: 700; line-height: 1.35; overflow-wrap: anywhere">${x.title || 'Untitled video'}</h3>
           ${x.summary ? html`<${Summary} s=${x.summary} t=${t} campaigns=${campaigns} compact=${true} />`
             : x.state === 'none' || x.state === 'transcribed' ? html`<button type="button" class="btn" style="align-self: flex-start" disabled=${Boolean(job) || busyId === x.id} onClick=${() => summarise(x.id)}>${busyId === x.id ? 'Listening…' : 'Summarise'}</button>`

@@ -364,7 +364,7 @@ export function createApi({ config, dxt, ai, store, cache, sync, log, hooks, gat
     const author = v.text(b.author, 200, 'Account');
     if (!channelId || !author) throw new HttpError(400, 'Channel and account are required');
     const m = typeof b.mentionId === 'string' && b.mentionId.length <= 128 ? store.getMention(b.mentionId) : null;
-    const flagged = m ? { id: m.id, title: m.title || m.text.slice(0, 160), publishedAt: m.publishedAt, campaignIds: m.campaignIds, avatar: m.avatar || null } : null;
+    const flagged = m ? { id: m.id, title: m.title || m.text.slice(0, 160), publishedAt: m.publishedAt, campaignIds: m.campaignIds, avatar: m.avatar || null, lang: m.lang || null, channelId: m.channelId } : null;
     const key = store.addExcluded({ channelId, author, handle: v.text(b.handle, 200, 'Handle') || null, reason: v.text(b.reason, 300, 'Reason') || null, flaggedMention: flagged });
     sendJson(res, 201, { key });
   });
@@ -766,7 +766,7 @@ export function createApi({ config, dxt, ai, store, cache, sync, log, hooks, gat
     const names = new Map(ds.campaigns.map((c) => [c.id, c.name]));
     const videos = list.map(({ m, ref }) => {
       const st = state.get(ref.key);
-      return { id: m.id, key: ref.key, title: m.title || '', programme: m.author, publishedAt: m.publishedAt, url: m.url, poster: m.media?.video?.poster || null, sentiment: m.sentiment,
+      return { id: m.id, key: ref.key, title: m.title || '', programme: m.author, publishedAt: m.publishedAt, lang: m.lang || null, channelId: m.channelId, url: m.url, poster: m.media?.video?.poster || null, sentiment: m.sentiment,
         campaigns: (m.campaignIds || []).filter((id) => names.has(id)).map((id) => ({ id, name: names.get(id) })), views: m.metrics?.views || 0, engagement: m.metrics?.engagement || 0,
         state: !st ? 'none' : st.error ? 'unreadable' : !st.speech ? 'no-speech' : st.summary ? 'done' : 'transcribed', length: st?.length || null, language: st?.language || null,
         summary: st?.summary ? { summary: st.summary.summary, keyPoints: st.summary.keyPoints, tone: st.summary.tone, topics: st.summary.topics, mentions: st.summary.mentions } : null };

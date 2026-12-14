@@ -202,7 +202,7 @@ export function createLemon8({ store, config, log, campaigns = async () => [], c
       return { available: true, enabled: s.enabled, coolDownUntil: wait > now() ? new Date(wait).toISOString() : null, perRun: { listPages: MAX_LIST_PAGES_PER_RUN, posts: MAX_POSTS_PER_RUN, pauseSeconds: Math.round(pauseMs / 1000) }, regions: s.regions, campaigns: list, running: Boolean(running), intervalMin: config.lemon8IntervalMin,
         nextRunAt: s.enabled && nextAt ? new Date(nextAt).toISOString() : null, stored: store.countChannel ? store.countChannel(LEMON8) : null,
         // The newest posts held, so they can be seen without opening a 90-day period.
-        posts: (store.channelItems ? store.channelItems(LEMON8, 30) : []).map((m) => ({ id: m.id, title: m.title, author: m.author, handle: m.handle, url: m.url, publishedAt: m.publishedAt, sentiment: m.sentiment, campaignIds: m.campaignIds, engagement: m.metrics?.engagement || 0, views: m.metrics?.views || 0 })),
+        posts: (store.channelItems ? store.channelItems(LEMON8, 30) : []).map((m) => ({ id: m.id, title: m.title, author: m.author, handle: m.handle, url: m.url, publishedAt: m.publishedAt, lang: m.lang || null, sentiment: m.sentiment, campaignIds: m.campaignIds, engagement: m.metrics?.engagement || 0, views: m.metrics?.views || 0 })),
         last: saved ? { at: new Date(saved.at).toISOString(), listPages: saved.listPages, seen: saved.seen, tooOld: saved.tooOld, known: saved.known, fetched: saved.fetched, added: saved.added, offTopic: saved.offTopic, requests: saved.requests, seconds: Math.round((saved.ms || 0) / 1000), error: saved.error || null } : null };
     },
     set({ enabled, regions, keywords }) {

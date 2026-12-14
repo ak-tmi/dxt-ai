@@ -333,6 +333,41 @@ test('media: images and playable videos are mapped per channel, with strict ids 
   assert.equal(mediaFor({}, 3, 'https://news/x'), null);
 });
 
+test('post time: minutes, hours, days, weeks, months and years ago, in whole units rounded down', async () => {
+  const { timeAgo } = await import('../public/text.mjs');
+  const now = Date.parse('2026-12-14T12:00:00Z'), ago = (sec) => timeAgo(now - sec * 1000, now);
+  const DAY = 86400;
+  assert.deepEqual([0, 59].map(ago), ['just now', 'just now']);
+  assert.deepEqual([60, 119, 120, 3599].map(ago), ['1 minute ago', '1 minute ago', '2 minutes ago', '59 minutes ago']);
+  assert.deepEqual([3600, 7199, 7200, DAY - 1].map(ago), ['1 hour ago', '1 hour ago', '2 hours ago', '23 hours ago']);
+  assert.deepEqual([DAY, 2 * DAY, 13 * DAY].map(ago), ['1 day ago', '2 days ago', '13 days ago']);
+  assert.deepEqual([14 * DAY, 29 * DAY].map(ago), ['2 weeks ago', '4 weeks ago']);
+  assert.deepEqual([30 * DAY, 95 * DAY, 364 * DAY].map(ago), ['1 month ago', '3 months ago', '12 months ago']);
+  assert.deepEqual([365 * DAY, 800 * DAY].map(ago), ['1 year ago', '2 years ago']);
+  // An ISO string works like a number; a clock a few seconds off still reads "just now".
+  assert.equal(timeAgo('2026-12-14T09:00:00+07:00', now), '10 hours ago');
+  assert.equal(ago(-30), 'just now');
+  // Nothing sensible to say: the caller shows the date instead.
+  assert.deepEqual([ago(-600), timeAgo('not a date', now), timeAgo(null, now), timeAgo(undefined, now)], ['', '', '', '']);
+});
+
+test('post language: a tag for real languages, none for "no language" codes, and Lemon8 editions read as a guess', async () => {
+  const { langInfo } = await import('../public/text.mjs');
+  assert.deepEqual(langInfo('id', 1), { code: 'ID', name: 'Indonesian', guess: false });
+  assert.deepEqual(langInfo('EN', 3), { code: 'EN', name: 'English', guess: false });
+  assert.deepEqual(langInfo('th'), { code: 'TH', name: 'Thai', guess: false });
+  assert.equal(langInfo('zh-TW', 1).code, 'ZH');
+  // Old codes are read as their current ones.
+  assert.equal(langInfo('iw', 1).name, 'Hebrew');
+  assert.equal(langInfo('in', 1).code, 'ID');
+  // Undetermined, missing, and the private codes X gives to posts with only media, mentions or a few characters.
+  for (const c of ['und', 'zxx', 'none', 'qme', 'qam', 'qst', 'qht', '', null, undefined, 'x', 'not a code', '<b>']) assert.equal(langInfo(c, 1), null, String(c));
+  // Lemon8 posts carry the edition, not a language: Thailand reads as Thai, Singapore gives no tag (not "Sango").
+  assert.deepEqual(langInfo('th', 12), { code: 'TH', name: 'Thai', guess: true });
+  assert.equal(langInfo('sg', 12), null);
+  assert.equal(langInfo('sg', 1).name, 'Sango');
+});
+
 test('detail text: long text becomes paragraphs at sentence ends, not at abbreviations or decimals', async () => {
   const { toParagraphs, splitSentences } = await import('../public/text.mjs');
   assert.deepEqual(splitSentences('Harga Rp1.699 per kWh. Dr. Andi hadir di GIIAS! Apa kabar? 1.5 juta unit.'), ['Harga Rp1.699 per kWh.', 'Dr. Andi hadir di GIIAS!', 'Apa kabar?', '1.5 juta unit.']);
