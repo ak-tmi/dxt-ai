@@ -3,6 +3,7 @@ import { html, useApp, useData, qs, api, fmtN, fmtCompact, useState, useEffect, 
 import { Loading, ErrorBox, Empty, Avatar, DataNote, CampTag, roleStyle, ROLE_LABEL, PostTime, LangTag } from '../components.mjs';
 import { toParagraphs } from '../text.mjs';
 import { VideoAnalysis } from './video.mjs';
+import { Translation } from './translate.mjs';
 
 // A mention's campaigns as objects, in campaign order (own brand first, then competitors, then topics).
 const campsOf = (m, campaigns) => campaigns.filter((c) => m.campaignIds.includes(c.id));
@@ -225,6 +226,7 @@ function Detail({ m, q, onClose, onDelete, onExclude }) {
       ${m.type ? html`<span style="padding: 3px 10px; border-radius: 999px; background: var(--chip); color: var(--muted); font-size: 11px; font-weight: 600">${m.type}</span>` : null}
       <${LangTag} m=${m} full pill />
     </div>
+    <${Translation} m=${m} />
     ${m.title ? html`<h2 style="margin: 0; font-family: var(--font-d); font-weight: 700; font-size: 21px; letter-spacing: -0.02em; line-height: 1.3"><${Highlight} text=${m.title} q=${q} /></h2>` : null}
     <div style="display: flex; flex-direction: column; gap: 10px">${paras.map((para) => html`<p style="margin: 0; font-size: 15px; line-height: 1.6; white-space: pre-wrap; overflow-wrap: anywhere"><${Highlight} text=${para} q=${q} /></p>`)}</div>
     ${url ? html`<div style="font-size: 12px; color: var(--info-text); overflow: hidden; text-overflow: ellipsis; white-space: nowrap">${m.url}</div>` : null}

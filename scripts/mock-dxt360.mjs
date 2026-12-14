@@ -102,6 +102,14 @@ export function startMock(port = 5361) {
           mentions: [{ name: CAMPAIGNS[0].name.toLowerCase(), said: 'It launches a new model.', sentiment: 'positive', at: '0:12' }, { name: 'Not A Monitored Brand', said: 'x', sentiment: 'negative', at: '00:00' }, { name: CAMPAIGNS[0].name, said: 'duplicate', sentiment: 'negative', at: '09:59' }] });
         return json(200, { model: b.model, choices: [{ message: { content }, finish_reason: 'stop' }], usage: { prompt_tokens: 600, completion_tokens: 150, cost: 0.0002 } });
       }
+      // Translation: the title and text come back marked, with the post's language, plus markup that must be dropped.
+      if (sys.includes('You translate social media posts')) {
+        const post = String(b.messages?.[1]?.content || '');
+        const to = (/into ([^.\n]+)\./.exec(sys) || [])[1];
+        const ttl = (/<title>([\s\S]*?)<\/title>/.exec(post) || [])[1] || '', txt = ((/<text>\n?([\s\S]*?)\n?<\/text>/.exec(post) || [])[1] || '');
+        const content = `<from>id</from>\n<title>${ttl ? `[${to}] ${ttl}` : ''}</title>\n<text>[${to}] ${txt}</text>`;
+        return json(200, { model: b.model, choices: [{ message: { content }, finish_reason: 'stop' }], usage: { prompt_tokens: 400, completion_tokens: 300, cost: 0.0004 } });
+      }
       if (sys.includes('short briefings')) return json(200, { model: b.model, choices: [{ message: { content: `[mock AI] The programmes covered a launch.\n- ${CAMPAIGNS[0].name}: a new model, on Sample Channel.` }, finish_reason: 'stop' }], usage: { prompt_tokens: 500, completion_tokens: 80, cost: 0.0001 } });
       // Account sorting: names with "news" are media, "page" or "community" are organisations, the rest people.
       if (sys.includes('sort social media accounts')) {

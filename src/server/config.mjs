@@ -69,6 +69,8 @@ export function loadConfig(env = process.env) {
     // automatic summaries of listed news programmes have their own spend cap and are off until switched on.
     speechModel: env.SPEECH_MODEL || s.speechModel || 'google/gemini-3.5-flash-lite',
     videoSummaryModel: env.VIDEO_SUMMARY_MODEL || s.videoSummaryModel || env.TAG_MODEL || 'google/gemma-4-31b-it',
+    // Translating one post in the detail panel, on demand: a low-cost multilingual model. Counts against the AI allowance.
+    translateModel: env.TRANSLATE_MODEL || s.translateModel || 'google/gemma-4-31b-it',
     videoAuto: env.VIDEO_AUTO === '1',
     videoBudgetUsd: Math.min(10000, Math.max(0, Number(env.VIDEO_BUDGET_USD ?? 1))),
     videoMaxFileMb: int(env.VIDEO_MAX_FILE_MB, 18, 1, 40),

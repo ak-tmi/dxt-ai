@@ -543,6 +543,39 @@ test('video: what is said is transcribed and summarised on demand, saved, valida
   assert.equal((await post('/api/ai/video/nope', { lang: 'EN' })).status, 404);
 });
 
+test('translation: a post is translated on demand, saved, charged once per language, and inputs are validated', async () => {
+  const m = (await get('/api/mentions?range=7d&size=50&channel=3')).j.mentions[0];
+  const full = (await get(`/api/mentions/${m.id}`)).j.mention;
+  assert.deepEqual((await get(`/api/translate/${m.id}?lang=EN`)).j, { translation: null, maxChars: 12000 });
+  const before = (await get('/api/usage')).j;
+  const first = await (await post(`/api/ai/translate/${m.id}`, { lang: 'EN' })).json();
+  assert.equal(first.saved, false);
+  const t = first.translation;
+  assert.deepEqual({ to: t.to, toName: t.toName, from: t.from, fromName: t.fromName, same: t.same, partial: t.partial }, { to: 'EN', toName: 'English', from: 'id', fromName: 'Indonesian', same: false, partial: false });
+  assert.equal(t.title, `[English] ${full.title}`); assert.equal(t.text, `[English] ${full.text}`, 'the whole post is sent, not the list preview');
+  assert.ok(Math.abs(t.costUsd - 0.0004) < 1e-12);
+  const after = (await get('/api/usage')).j;
+  assert.equal(after.generations - before.generations, 1); assert.ok(Math.abs(after.spentUsd - before.spentUsd - 0.0004) < 1e-9);
+  const row = after.byAction.find((x) => x.action === 'translate');
+  assert.equal(row.label, 'Post translation'); assert.match(after.recent[0].label, /^Translation to English · /);
+  // Opening it again, or asking again, costs nothing; another language is a new translation; "again" pays again.
+  assert.deepEqual((await get(`/api/translate/${m.id}?lang=EN`)).j.translation, t);
+  const again = await (await post(`/api/ai/translate/${m.id}`, { lang: 'EN' })).json();
+  assert.equal(again.saved, true); assert.deepEqual(again.translation, t); assert.equal((await get('/api/usage')).j.generations, after.generations);
+  const th = await (await post(`/api/ai/translate/${m.id}`, { lang: 'TH' })).json();
+  assert.equal(th.saved, false); assert.equal(th.translation.toName, 'Thai'); assert.equal(th.translation.text, `[Thai] ${full.text}`);
+  assert.equal((await get('/api/usage')).j.generations, after.generations + 1);
+  const redo = await (await post(`/api/ai/translate/${m.id}`, { lang: 'EN', refresh: true })).json();
+  assert.equal(redo.saved, false); assert.equal((await get('/api/usage')).j.generations, after.generations + 2);
+  // Validation: language, id shape, unknown post.
+  assert.equal((await post(`/api/ai/translate/${m.id}`, { lang: 'FR' })).status, 400);
+  assert.equal((await post(`/api/ai/translate/${m.id}`, {})).status, 400);
+  assert.equal((await get(`/api/translate/${m.id}?lang=xx`)).r.status, 400);
+  assert.equal((await post('/api/ai/translate/..%2Fetc', { lang: 'EN' })).status, 400);
+  assert.equal((await post('/api/ai/translate/nope', { lang: 'EN' })).status, 404);
+  assert.equal((await get('/api/translate/nope?lang=EN')).r.status, 404);
+});
+
 test('video news: programmes, automatic summaries within a spend cap, and a saved briefing', async () => {
   assert.deepEqual((await get('/api/video-news?range=7d')).j.videos, [], 'nothing is listed until programmes are chosen');
   const sug = (await get('/api/video-news/programmes')).j;

@@ -190,6 +190,23 @@ What the live API does (probed 26 Nov 2026), and why the sync works this way:
 - `node scripts/qc-video.mjs [--samples]` checks transcripts, summaries, the Video news page, costs and the
   Lemon8 posts against the database.
 
+## Posts: time, language tag and translation
+
+- **Time.** Wherever a post is drawn, its publish time reads "27 minutes ago", "19 hours ago", "2 weeks ago" (whole
+  units, rounded down). The exact date and time is the tooltip; the detail panel writes both. Chart axes, sync
+  notes, log tables and printed or exported reports keep their dates.
+- **Language tag.** The code DXT360 sends with each post (`lang_code_s`), shown as ID, EN, TH… with the name as the
+  tooltip. It is DXT360's own label and can be wrong. Codes that mean "no language" show no tag. Lemon8 posts carry
+  the edition they were read from, so only single-language editions become a tag.
+- **Translation.** The detail panel in My Data has a "Translate to" box: English, Bahasa Indonesia, Bahasa Melayu or
+  Thai. It runs on request only, on `TRANSLATE_MODEL` (default `google/gemma-4-31b-it`), and counts against the AI
+  allowance. Measured on live posts: $0.00006 for a one-line post, $0.0001 for a 380-character Thai post, $0.0007
+  for a 5,900-character article (17 seconds). The result is saved by post, language and the post's own words, so
+  opening it again is free. Posts longer than 12,000 characters are translated up to that point and marked partial.
+  The post is sent as text to translate, never as instructions, and the result is shown as plain text.
+  Routes: `GET /api/translate/:id?lang=`, `POST /api/ai/translate/:id`. Code: `src/server/translate.mjs`,
+  `public/views/translate.mjs`.
+
 ## Sign-in
 
 The app's pages sit behind a login page with one shared account (`src/server/session.mjs`, `public/views/login.mjs`).

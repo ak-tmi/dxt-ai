@@ -11,6 +11,7 @@ import { createUsage } from './usage.mjs';
 import { comparePeriods, periodBounds } from './compare.mjs';
 import { registerPublicApi, ENDPOINTS, MAX_MESSAGES } from './publicapi.mjs';
 import { EVENTS as WEBHOOK_EVENTS, checkWebhookUrl } from './webhooks.mjs';
+import { createTranslator, TARGETS as TRANSLATE_TARGETS, MAX_CHARS as TRANSLATE_MAX_CHARS } from './translate.mjs';
 import { ENTITY_GROUPS, aggregateEntities, aggregateObjects } from './tagger.mjs';
 import { WIDGETS, SCOPES, UNAVAILABLE, validateSpec, computeWidget, builderContext, detectEvents, bucketSummary, detectSentimentEvents, sentimentDrivers, pointItems, pointContext } from './dashboards.mjs';
 
@@ -750,6 +751,30 @@ export function createApi({ config, dxt, ai, store, cache, sync, log, hooks, gat
       const out = await video.analyze(m, { lang, langName: LANG_NAMES[lang], campaigns: (await campaignsWithRoles()).map((c) => ({ id: c.id, name: c.name, role: c.role })), refresh: b.refresh === 'summary' ? 'summary' : b.refresh === true,
         onCost: ({ step, model, usage: u }) => usage.record({ action: 'video', label: `Video ${step === 'speech' ? 'transcript' : 'summary'} · ${title}`, model, usage: u }) });
       sendJson(res, 200, { ...out, saved: false });
+    } catch (e) {
+      if (e.status === 422 || e.status === 502) throw new HttpError(e.status, e.message);
+      throw e;
+    }
+  }, { ai: true });
+  // ---- translation of one post into an interface language (post detail panel)
+  const translator = createTranslator({ store, ai, config });
+  const translateLang = (s) => { if (!Object.hasOwn(TRANSLATE_TARGETS, s)) throw new HttpError(400, 'Unknown language'); return s; };
+  // The saved translation, if there is one. Free: nothing is asked of the AI here.
+  r.get('/api/translate/:id', async (req, res, { params, query }) => {
+    const m = mentionFor(params.id), lang = translateLang(query.lang || 'EN');
+    sendJson(res, 200, { translation: translator.get(m, lang), maxChars: TRANSLATE_MAX_CHARS });
+  });
+  // On demand: counted against the AI allowance. A saved translation is returned without a new charge.
+  r.post('/api/ai/translate/:id', async (req, res, { params }) => {
+    const b = await readJson(req);
+    const m = mentionFor(params.id), lang = translateLang(b.lang);
+    const had = b.refresh === true ? null : translator.get(m, lang);
+    if (had) return sendJson(res, 200, { translation: had, saved: true });
+    usage.guard();
+    const title = String(m.title || m.author || 'post').slice(0, 60);
+    try {
+      const out = await translator.translate(m, { lang, onCost: ({ model, usage: u }) => usage.record({ action: 'translate', label: `Translation to ${TRANSLATE_TARGETS[lang].name} · ${title}`, model, usage: u }) });
+      sendJson(res, 200, { translation: out, saved: false });
     } catch (e) {
       if (e.status === 422 || e.status === 502) throw new HttpError(e.status, e.message);
       throw e;

@@ -5,7 +5,7 @@ import { HttpError } from './http.mjs';
 export const ACTION_LABELS = {
   summary: 'Home AI summary', influencers: 'Key Influencers read-out', chat: 'Agent answer',
   report: 'Report', 'mydata-report': 'My Data summary report', dashboard: 'Dashboard builder', peak: 'Peak summary',
-  video: 'Video audio analysis', 'video-digest': 'Video news digest',
+  video: 'Video audio analysis', 'video-digest': 'Video news digest', translate: 'Post translation',
 };
 const CHARS_PER_TOKEN = 4;
 
