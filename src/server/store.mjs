@@ -65,6 +65,18 @@ export function openStore(file, { retentionDays = 30, now = () => Date.now() } =
     CREATE TABLE IF NOT EXISTS video_summaries (
       key TEXT NOT NULL, lang TEXT NOT NULL, body TEXT NOT NULL, model TEXT, cost REAL NOT NULL DEFAULT 0, at INTEGER NOT NULL,
       PRIMARY KEY (key, lang));
+    CREATE TABLE IF NOT EXISTS post_links (id TEXT PRIMARY KEY, parent TEXT NOT NULL, kind TEXT NOT NULL);
+    CREATE INDEX IF NOT EXISTS post_links_parent ON post_links(parent);
+    CREATE TABLE IF NOT EXISTS post_stats (
+      post_id TEXT NOT NULL, at INTEGER NOT NULL, as_of INTEGER, metrics TEXT NOT NULL, PRIMARY KEY (post_id, at));
+    CREATE TABLE IF NOT EXISTS live_metrics (id TEXT PRIMARY KEY, at INTEGER NOT NULL, metrics TEXT NOT NULL);
+    CREATE TABLE IF NOT EXISTS comments (
+      post_id TEXT NOT NULL, id TEXT NOT NULL, author TEXT, handle TEXT, text TEXT NOT NULL, likes INTEGER NOT NULL DEFAULT 0,
+      replies INTEGER NOT NULL DEFAULT 0, published_at INTEGER, first_seen INTEGER NOT NULL, last_seen INTEGER NOT NULL, PRIMARY KEY (post_id, id));
+    CREATE TABLE IF NOT EXISTS comment_runs (post_id TEXT PRIMARY KEY, at INTEGER NOT NULL, found INTEGER NOT NULL, added INTEGER NOT NULL, error TEXT);
+    CREATE TABLE IF NOT EXISTS follows (
+      id TEXT PRIMARY KEY, started_at INTEGER NOT NULL, slot INTEGER NOT NULL DEFAULT 0, next_at INTEGER, status TEXT NOT NULL,
+      runs INTEGER NOT NULL DEFAULT 0, last_at INTEGER, error TEXT);
     CREATE TABLE IF NOT EXISTS dashboards (
       id TEXT PRIMARY KEY, title TEXT NOT NULL, spec TEXT NOT NULL, created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL);
   `);
@@ -85,6 +97,25 @@ export function openStore(file, { retentionDays = 30, now = () => Date.now() } =
       }
     }
   }
+  // Which post a reply, quote or comment belongs to, as DXT360 links them (both are ids of mentions).
+  const linkOf = (o) => {
+    if (!o || o.__src || !o.uuid_s) return null;
+    const parent = [o.engaged_uuid_s, o.origin_post_uuid_s].find((x) => typeof x === 'string' && x && x !== o.uuid_s);
+    return parent ? { parent, kind: o.type_s === 'quote' ? 'quote' : o.type_s === 'reply' ? 'reply' : 'comment' } : null;
+  };
+  const putLink = db.prepare('INSERT INTO post_links (id, parent, kind) VALUES (?, ?, ?) ON CONFLICT(id) DO UPDATE SET parent = excluded.parent, kind = excluded.kind');
+  // Figures read from the platform itself stand until DXT360 has newer ones, so the sync does not turn them back.
+  let liveMem = null;
+  const liveOf = (id) => { if (!liveMem) liveMem = new Map(db.prepare('SELECT * FROM live_metrics').all().map((r) => [r.id, { at: r.at, metrics: JSON.parse(r.metrics) }])); return liveMem.get(id); };
+  const withLive = (m, raw) => {
+    const l = liveOf(m.id);
+    if (!l || l.at <= (Number(raw?.updated_ts_l) || 0) * 1000) return m;
+    const metrics = { ...m.metrics, ...l.metrics };
+    metrics.engagement = metrics.likes + metrics.comments + metrics.shares;
+    return { ...m, metrics };
+  };
+  let followMem = null;
+  const followRow = (r) => ({ id: r.id, startedAt: r.started_at, slot: r.slot, nextAt: r.next_at, status: r.status, runs: r.runs, lastAt: r.last_at, error: r.error || null });
   const dayMs = 864e5;
   const accountKey = (channelId, author) => `${channelId}:${String(author).trim().toLowerCase()}`;
   // Deleted posts can be restored for `retentionDays`. After that the deletion becomes permanent: the snapshot is
@@ -141,11 +172,63 @@ export function openStore(file, { retentionDays = 30, now = () => Date.now() } =
     // ---- synced DXT360 mentions
     hasMention: (id) => Boolean(q.has.get(id)),
     upsertMention(m, raw = null) {
+      m = withLive(m, raw);
       const ts = m.publishedAt ? Math.floor(Date.parse(m.publishedAt) / 1000) : 0;
       const l = lite(m);
       q.upsert.run(m.id, ts, JSON.stringify(l), m.text || '', searchTitle(m), searchAuthor(m), raw ? zlib.deflateRawSync(JSON.stringify(raw)) : null);
+      const link = linkOf(raw);
+      if (link) putLink.run(m.id, link.parent, link.kind);
       memPut(l, ts);
     },
+    // ---- replies, quotes and comments DXT360 has collected as posts of their own
+    // One batch of the index over posts stored before it existed; returns false when there is nothing left to read.
+    indexLinks(limit = 1000) {
+      const after = this.kvGet('linksIndexed') ?? '';
+      if (after === 'done') return false;
+      const rows = db.prepare('SELECT id, raw FROM mentions WHERE raw IS NOT NULL AND id > ? ORDER BY id LIMIT ?').all(after, limit);
+      db.exec('BEGIN');
+      try {
+        for (const r of rows) { const link = linkOf(JSON.parse(zlib.inflateRawSync(r.raw).toString())); if (link) putLink.run(r.id, link.parent, link.kind); }
+        this.kvSet('linksIndexed', rows.length < limit ? 'done' : rows[rows.length - 1].id);
+        db.exec('COMMIT');
+      } catch (e) { db.exec('ROLLBACK'); throw e; }
+      return rows.length === limit;
+    },
+    childrenOf(id) { return db.prepare('SELECT id, kind FROM post_links WHERE parent = ?').all(id); },
+    liveOf,
+    putLive(id, metrics, at = now()) {
+      liveOf(id);
+      db.prepare('INSERT INTO live_metrics (id, at, metrics) VALUES (?, ?, ?) ON CONFLICT(id) DO UPDATE SET at = excluded.at, metrics = excluded.metrics').run(id, at, JSON.stringify(metrics));
+      liveMem.set(id, { at, metrics });
+    },
+    // ---- engagement history: the figures of a post each time they were read again
+    addStats(id, metrics, asOf = null, at = now()) { db.prepare('INSERT OR REPLACE INTO post_stats (post_id, at, as_of, metrics) VALUES (?, ?, ?, ?)').run(id, at, asOf, JSON.stringify(metrics)); },
+    statsOf(id) { return db.prepare('SELECT at, as_of, metrics FROM post_stats WHERE post_id = ? ORDER BY at').all(id).map((r) => ({ at: r.at, asOf: r.as_of, metrics: JSON.parse(r.metrics) })); },
+    // ---- comments read from the platform itself (live lookup). Seeing a comment again updates it.
+    putComments(postId, list) {
+      const has = db.prepare('SELECT 1 FROM comments WHERE post_id = ? AND id = ?');
+      const put = db.prepare(`INSERT INTO comments (post_id, id, author, handle, text, likes, replies, published_at, first_seen, last_seen) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        ON CONFLICT(post_id, id) DO UPDATE SET text = excluded.text, likes = excluded.likes, replies = excluded.replies, last_seen = excluded.last_seen`);
+      let added = 0;
+      db.exec('BEGIN');
+      try {
+        for (const c of list) { if (!has.get(postId, c.id)) added++; put.run(postId, c.id, c.author || null, c.handle || null, c.text, c.likes || 0, c.replies || 0, c.publishedAt || null, now(), now()); }
+        db.exec('COMMIT');
+      } catch (e) { db.exec('ROLLBACK'); throw e; }
+      return added;
+    },
+    commentsOf(postId) { return db.prepare('SELECT * FROM comments WHERE post_id = ?').all(postId).map((r) => ({ id: r.id, author: r.author, handle: r.handle, text: r.text, likes: r.likes, replies: r.replies, publishedAt: r.published_at, firstSeen: r.first_seen })); },
+    putCommentRun(postId, { found, added, error = null }) { db.prepare('INSERT INTO comment_runs (post_id, at, found, added, error) VALUES (?, ?, ?, ?, ?) ON CONFLICT(post_id) DO UPDATE SET at = excluded.at, found = excluded.found, added = excluded.added, error = excluded.error').run(postId, now(), found, added, error); },
+    commentRun(postId) { const r = db.prepare('SELECT * FROM comment_runs WHERE post_id = ?').get(postId); return r ? { at: r.at, found: r.found, added: r.added, error: r.error || null } : null; },
+    // ---- followed posts (kept in memory too: every My Data page asks)
+    follows() { if (!followMem) followMem = new Map(db.prepare('SELECT * FROM follows').all().map((r) => [r.id, followRow(r)])); return followMem; },
+    putFollow(f) {
+      db.prepare(`INSERT INTO follows (id, started_at, slot, next_at, status, runs, last_at, error) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+        ON CONFLICT(id) DO UPDATE SET started_at = excluded.started_at, slot = excluded.slot, next_at = excluded.next_at, status = excluded.status, runs = excluded.runs, last_at = excluded.last_at, error = excluded.error`)
+        .run(f.id, f.startedAt, f.slot, f.nextAt ?? null, f.status, f.runs, f.lastAt ?? null, f.error ?? null);
+      this.follows().set(f.id, { error: null, lastAt: null, nextAt: null, ...f });
+    },
+    removeFollow(id) { this.follows().delete(id); return db.prepare('DELETE FROM follows WHERE id = ?').run(id).changes > 0; },
     // The whole post, full text included (for an opened post, exclusions and deletions).
     getMention(id) { const r = q.get.get(id); if (!r) return null; const m = JSON.parse(r.data); return { ...m, text: r.body ?? m.text }; },
     fullText(id) { return q.body.get(id)?.body ?? null; },
@@ -173,6 +256,10 @@ export function openStore(file, { retentionDays = 30, now = () => Date.now() } =
     mentionCount() { return db.prepare('SELECT COUNT(*) AS n FROM mentions').get().n; },
     pruneMentions(beforeTs) {
       const n = db.prepare('DELETE FROM mentions WHERE ts < ?').run(beforeTs).changes;
+      if (n) {
+        for (const [t, c] of [['post_links', 'id'], ['post_stats', 'post_id'], ['live_metrics', 'id'], ['comments', 'post_id'], ['comment_runs', 'post_id'], ['follows', 'id']]) db.exec(`DELETE FROM ${t} WHERE ${c} NOT IN (SELECT id FROM mentions)`);
+        followMem = null; liveMem = null;
+      }
       if (n && mem) { const k = firstOlder(mem.ts, beforeTs); for (const x of mem.items.slice(k)) mem.idx.delete(x.id); mem.items.length = k; mem.ts.length = k; }
       return n;
     },
@@ -210,7 +297,7 @@ export function openStore(file, { retentionDays = 30, now = () => Date.now() } =
         for (const r of rows) {
           const o = JSON.parse(zlib.inflateRawSync(r.raw).toString());
           if (o.__src) continue; // not from the DXT360 API (for example Lemon8): its own collector maps it
-          const m = normalize(o);
+          const m0 = normalize(o), m = m0 && withLive(m0, o);
           if (m && m.id === r.id) { const ts = m.publishedAt ? Math.floor(Date.parse(m.publishedAt) / 1000) : 0; const l = lite(m); q.upsert.run(m.id, ts, JSON.stringify(l), m.text || '', searchTitle(m), searchAuthor(m), null); memPut(l, ts); remapped++; }
         }
         db.exec('COMMIT');

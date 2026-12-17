@@ -32,7 +32,9 @@ async function apiRaw(path, { method, body, signal }) {
     headers: body ? { 'Content-Type': 'application/json' } : undefined,
     body: body ? JSON.stringify(body) : undefined,
   });
-  const data = await res.json().catch(() => ({}));
+  // A request cancelled while its answer was still arriving is cancelled, not an empty answer.
+  const data = await res.json().catch((e) => { if (signal?.aborted) throw e; return {}; });
+  signal?.throwIfAborted();
   // Signed out (or the session ran out): tell the app shell, which shows the login page.
   if (res.status === 401 && path !== '/api/login') dispatchEvent(new Event('signed-out'));
   if (!res.ok) throw new ApiError(data.error || `Request failed (${res.status})`, res.status);
@@ -51,7 +53,7 @@ export function useData(path, deps = []) {
     set((s) => ({ ...s, loading: true, error: null }));
     api(path, { signal: ctl.signal })
       .then((data) => set({ loading: false, data, error: null }))
-      .catch((e) => { if (e.name !== 'AbortError') set({ loading: false, data: null, error: e }); });
+      .catch((e) => { if (!ctl.signal.aborted) set({ loading: false, data: null, error: e }); });
     return () => ctl.abort();
   }, [path, tick, ...deps]);
   return { ...state, reload: useCallback(() => setTick((t) => t + 1), []) };

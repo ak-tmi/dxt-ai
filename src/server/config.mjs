@@ -80,6 +80,12 @@ export function loadConfig(env = process.env) {
     lemon8Regions: (env.LEMON8_REGIONS ?? 'th').split(',').map((x) => x.trim().toLowerCase()).filter((x) => /^[a-z]{2}$/.test(x)).slice(0, 4),
     lemon8IntervalMin: int(env.LEMON8_INTERVAL_MIN, 360, 30, 1440),
     lemon8BaseUrl: env.LEMON8_BASE_URL || 'https://www.lemon8-app.com',
+    // Live lookup (Update engagements, Retrieve comments, Follow post): where the sources are, and what may be spent on them.
+    youtubeApiBaseUrl: env.YOUTUBE_API_BASE_URL || 'https://www.googleapis.com/youtube/v3',
+    socialApiBaseUrl: env.TIKHUB_BASE_URL || 'https://api.tikhub.io',
+    facebookCommentsUrl: env.FACEBOOK_COMMENTS_URL || 'https://api.apify.com/v2/acts/apify~facebook-comments-scraper/run-sync-get-dataset-items',
+    facebookPostsUrl: env.FACEBOOK_POSTS_URL || 'https://api.apify.com/v2/acts/apify~facebook-posts-scraper/run-sync-get-dataset-items',
+    commentBudgetUsd: Math.min(10000, Math.max(0, Number(env.COMMENT_BUDGET_USD ?? 2))),
     // Plan quota: messages held and active campaigns. Deleting posts or removing a campaign returns quota.
     // Defaults follow the CMU TOR minimums; both can be changed in Setup.
     quotaMessages: Math.max(1000, Number(env.QUOTA_MESSAGES) || 2_400_000),

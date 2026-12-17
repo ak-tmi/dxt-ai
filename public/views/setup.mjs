@@ -3,6 +3,7 @@
 // Secrets are entered in the terminal (npm run setup), never in the browser.
 import { html, useApp, useData, fmtN, api, useState, useEffect } from '../lib.mjs';
 import { CampTag } from '../components.mjs';
+import { LookupSettings } from './postactions.mjs';
 import { ApiKeys, Webhooks, Quota, Tagging, VideoProgrammes, Lemon8Source, useQuota, quotaChanged } from './integrations.mjs';
 
 const H2 = 'margin: 0; font-family: var(--font-d); font-weight: 700; font-size: 19px; letter-spacing: -0.02em';
@@ -31,8 +32,8 @@ export function Setup() {
   useEffect(() => { const on = () => setOpen(fromHash()); addEventListener('popstate', on); addEventListener('hashchange', on); return () => { removeEventListener('popstate', on); removeEventListener('hashchange', on); }; }, []);
   const go = (id) => { history.pushState(null, '', id ? `/setup#${id}` : '/setup'); setOpen(id); scrollTo(0, 0); };
   // The state line on each box (read again whenever the boxes come back into view).
-  const q = useQuota(), tg = useData('/api/tagging'), vn = useData('/api/video-news/programmes'), l8 = useData('/api/lemon8'), keys = useData('/api/keys'), hooks = useData('/api/webhooks');
-  useEffect(() => { if (open === null) { tg.reload(); vn.reload(); l8.reload(); keys.reload(); hooks.reload(); q.reload(); } }, [open]);
+  const q = useQuota(), tg = useData('/api/tagging'), vn = useData('/api/video-news/programmes'), l8 = useData('/api/lemon8'), lk = useData('/api/posts/status'), keys = useData('/api/keys'), hooks = useData('/api/webhooks');
+  useEffect(() => { if (open === null) { tg.reload(); vn.reload(); l8.reload(); lk.reload(); keys.reload(); hooks.reload(); q.reload(); } }, [open]);
   if (!status) return null;
   // Brand roles: one own brand (more allowed for sub-brands), any number of competitors, the rest are topics.
   const setRole = async (id, role) => {
@@ -96,7 +97,7 @@ export function Setup() {
       <dl style="margin: 0; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px">
         ${fact('Mentions stored', fmtN(st.stored || 0))}${fact('Covers from', st.coveredFrom ? fmt(st.coveredFrom) : '–')}
         ${fact('Last synced', st.syncedAt ? fmt(st.syncedAt) : '–')}${fact('Kept for', '95 days (periods up to 90)')}
-        ${fact('Deleted posts kept for', `${status.retentionDays} days`)}${fact('Mode', status.demo ? 'Mock (synthetic data)' : 'Live DXT360')}
+        ${fact('Noise kept for', `${status.retentionDays} days`)}${fact('Mode', status.demo ? 'Mock (synthetic data)' : 'Live DXT360')}
       </dl>
   </section>`;
 
@@ -112,6 +113,7 @@ export function Setup() {
     ['tagging', 'AI tagging', 'Named entities in posts and objects in pictures', tg.data?.entities ? `${tg.data.enabled ? 'On' : 'Off'} · ${usd(tg.data.spentUsd)} of ${usd(tg.data.capUsd)} spent` : '…', tg.data?.enabled ? 'ok' : 'off', icon(html`<path d="M3 12l9-9h8v8l-9 9z"/><circle cx="16" cy="8" r="1.5"/>`), html`<${Tagging} />`],
     ['video-news', 'Video news programmes', 'YouTube news programmes to follow and summarise', vn.data ? `${fmtN(vn.data.programmes.length)} ${vn.data.programmes.length === 1 ? 'programme' : 'programmes'} · automatic ${vn.data.auto.enabled ? 'on' : 'off'}` : '…', vn.data?.programmes?.length ? 'ok' : 'off', icon(html`<rect x="3" y="5" width="18" height="14" rx="3"/><path d="M10 9.5v5l4.5-2.5z"/>`), html`<${VideoProgrammes} />`],
     ['lemon8', 'Lemon8 source', 'Collect Lemon8 posts by keyword into your campaigns', l8.data?.available ? `${l8.data.enabled ? 'On' : 'Off'} · ${fmtN(l8.data.stored || 0)} ${l8.data.stored === 1 ? 'post' : 'posts'} held` : '…', l8.data?.enabled ? 'ok' : 'off', icon(html`<circle cx="12" cy="12" r="9"/><path d="M12 3c3 3 3 15 0 18M12 3c-3 3-3 15 0 18M3 12h18"/>`), html`<${Lemon8Source} />`],
+    ['lookup', 'Live lookup and follows', 'Live figures and comments for posts, and the posts you follow', lk.data ? `${lk.data.platforms.filter((p) => p.ready).length} of ${lk.data.platforms.length} platforms · ${fmtN(lk.data.follows.filter((x) => x.status === 'active').length)} followed` : '…', lk.data?.platforms.some((p) => p.ready) ? 'ok' : 'off', icon(html`<path d="M21 12a8 8 0 0 1-8 8H4l2.2-2.9A8 8 0 1 1 21 12z"/><path d="M9 12h.01M13 12h.01M17 12h.01"/>`), html`<${LookupSettings} />`],
     ['api', 'API and AI connector', 'Keys for the public API and for AI tools', keys.data ? `${fmtN(keys.data.keys.length)} ${keys.data.keys.length === 1 ? 'key' : 'keys'}` : '…', keys.data?.keys?.length ? 'ok' : 'off', icon(html`<circle cx="8" cy="15" r="4"/><path d="M11 12l9-9M16 7l3 3"/>`), html`<${ApiKeys} />`],
     ['webhooks', 'Webhooks', 'Push new mentions and spikes to your own systems', hooks.data ? `${fmtN(hooks.data.webhooks.length)} ${hooks.data.webhooks.length === 1 ? 'webhook' : 'webhooks'}` : '…', hooks.data?.webhooks?.length ? 'ok' : 'off', icon(html`<path d="M4 12h10M10 6l6 6-6 6M20 5v14"/>`), html`<${Webhooks} />`],
     ['ai', 'AI', 'How summaries, the agent and reports read your data', 'Language follows the interface', 'ok', icon(html`<path d="M12 3l1.9 5.1L19 10l-5.1 1.9L12 17l-1.9-5.1L5 10l5.1-1.9z"/><path d="M19 15v4M17 17h4"/>`), aiBox],

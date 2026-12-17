@@ -2,7 +2,7 @@
 
 DXT360 analytics in the Orbital beta design language, running on your machine against the live
 **DXT360 data API**, with **OpenRouter** for the AI features. Built from the canvas samples
-(Home, My Data, Excluded accounts, Deleted posts, Key Influencers, Agent, Reports, Exports, Setup).
+(Home, My Data, Excluded accounts, Noise, Key Influencers, Agent, Reports, Exports, Setup).
 
 ## Quick start
 
@@ -21,6 +21,7 @@ No keys yet? `npm run dev:mock` runs the whole app against a local mock with syn
 | `DXT360_USERNAME`, `DXT360_PASSWORD` | Same as OrbitalHQ. Copy them from Render › orbitalhq (srv-d76v1mdm5p6s73a68er0) › Environment |
 | `DXT360_API_KEY` | Same as OrbitalHQ (it is the `X-Apig-AppCode` header), from the same Render page |
 | OpenRouter API key | openrouter.ai/keys — set a spending limit on the key |
+| `YOUTUBE_API_KEY`, `TIKHUB_API_KEY`, `APIFY_API_KEY` (optional) | Live figures and comments for YouTube (free quota), TikTok and Instagram, Facebook. OrbitalHQ uses the same names |
 | Model | Claude Opus 5.5 (default), Sonnet 5.5 or Haiku 5.5, via OpenRouter |
 
 Secret input is hidden as you type. The script signs in to DXT360, lists your campaigns and reads one page of
@@ -55,7 +56,7 @@ browser ──► node:http server (src/server)
               ├─ openrouter.mjs  chat completions + streaming, prompt context builder
               ├─ sync.mjs        incremental DXT360 sync: newest page each minute, back-fill to the period start
               ├─ cache.mjs       TTL cache with single-flight (campaign list, parsed periods, AI summaries)
-              └─ store.mjs       SQLite: synced mentions, excluded accounts, deleted posts (30-day window), export and report history
+              └─ store.mjs       SQLite: synced mentions, excluded accounts, noise (30-day window), followed posts and comments, export and report history
 ```
 
 Mention storage is split for speed and memory: each row holds a compact record (all fields, text cut to a
@@ -153,11 +154,11 @@ What the live API does (probed 26 Nov 2026), and why the sync works this way:
   number that match (`questionFocus`), and it is told never to answer "none" from the sample alone.
 - **Plan quota** (Setup → Plan and quota). Messages held and active campaigns count against limits
   (`QUOTA_MESSAGES` 2,400,000 and `QUOTA_CAMPAIGNS` 50 by default; editable in Setup). A message counts while it is
-  shown: deleting it, excluding its account or removing its campaign returns quota at once. Removing a campaign is
+  shown: marking it as noise, excluding its account or removing its campaign returns quota at once. Removing a campaign is
   local (DXT360 is not changed): it is hidden everywhere and no longer collected, and restoring it re-reads only
   what was skipped meanwhile. At 100% of the message quota the sync stops collecting until space is freed.
-- **Deletions are permanent after 30 days.** A deleted post can be restored for 30 days; after that it stays
-  deleted (a small tombstone keeps it out of the data and the quota) instead of reappearing.
+- **Noise is permanent after 30 days.** A post marked as noise can be restored for 30 days; after that it stays
+  out (a small tombstone keeps it out of the data and the quota) instead of reappearing.
 
 ## AI tagging: named entities and objects in images
 
@@ -243,6 +244,30 @@ What the live API does (probed 26 Nov 2026), and why the sync works this way:
   Routes: `GET /api/translate/:id?lang=`, `POST /api/ai/translate/:id`. Code: `src/server/translate.mjs`,
   `public/views/translate.mjs`.
 
+## My Data actions: noise, engagement, comments, follow
+
+Every action works on one post (three-dot menu, detail panel) or on a selection, in both the list and the gallery.
+
+- **Mark Noise** replaces Delete: same mechanism (hidden everywhere, quota returned, restorable for 30 days, then
+  gone). The API paths and table keep their old names (`/api/deleted`).
+- **Exclude accounts** for a selection lists each account once; undo re-includes exactly the accounts it added.
+- **Update engagements** (`src/server/engage.mjs`). The sync stores a post's figures as first listed. DXT360 goes on
+  updating them for a while, so the post is read again at its own place in DXT360's list (`cursorAt`/`seek` in
+  `dxt360.mjs`; an answer that starts elsewhere is refused). Measured 17 Dec 2026, time from collection to DXT360's
+  last update, median: Facebook 15 minutes, X 1.5 hours, Instagram about a day, TikTok about 1.5 days, YouTube
+  none. Where a live key is set, the platform's own figures are used and stand until DXT360 has newer ones.
+  Engagement is always likes + comments + shares.
+- **Retrieve comments** (`src/server/comments.mjs`). Two sources: replies, quotes and comments DXT360 collected as
+  posts of their own (`post_links`), and, with a key, the platform itself: YouTube up to 100, TikTok 100, Instagram
+  60, Facebook 50 per post, top level only. X has no live lookup. The panel shows how many the post reports and how
+  many are held, so a partial set is visible as such.
+- **Follow post** (social posts only). One update at once, then one a day for 3 days at the same time of day
+  (4 in all). The app must be running: a day missed while it was off is not made up, the next update is done when it
+  is back. A failed update is tried again after 30 minutes. At most 300 posts at a time.
+- **Cost.** DXT360 reads are free. Live lookups have their own spend cap (`COMMENT_BUDGET_USD`, default $2; Setup →
+  Live lookup and follows), separate from the AI allowance, counted from estimated prices. Anything that could cost
+  is confirmed first with the most it can cost.
+
 ## Sign-in
 
 The app's pages sit behind a login page with one shared account (`src/server/session.mjs`, `public/views/login.mjs`).
@@ -319,7 +344,7 @@ The server is stateless apart from two swappable pieces, so it scales horizontal
 ## Known assumptions — check against real data
 
 - **Sentiment:** `sentiment_value_i` is -1 / 0 / 1 (confirmed on live data: 0 ×49, 1 ×43, -1 ×8 in one page).
-- **Exclusions and deletions are local to this app.** DXT360 itself is not changed (its own Excluded Accounts and
+- **Exclusions and noise are local to this app.** DXT360 itself is not changed (its own Excluded Accounts and
   Deleted Posts lists are not read or written by this prototype).
 - Mentions are kept locally for 95 days; periods go back at most 90 days.
 - Account usage / quota figures and notifications from the canvas are not in this API and are not shown.
@@ -339,5 +364,6 @@ node scripts/qc-db.mjs       # headline figures on every page, recounted straigh
 node scripts/qc-live.mjs     # figures shared between pages, exports, dashboards and AI usage agree
 node scripts/qc-tags.mjs     # entity and image tags: counts recounted, names found in their posts
 node scripts/qc-video.mjs    # video transcripts and summaries, the Video news page, costs, Lemon8 posts
+node scripts/qc-posts.mjs    # engagement updates, replies under posts, follows: checked against the database (re-reads a sample from DXT360)
 node scripts/qc-features.mjs # dashboard templates against My Data, language tags, saved translations, AI answer lengths, access
 ```

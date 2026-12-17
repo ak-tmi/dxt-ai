@@ -82,7 +82,7 @@ export function toMention(data, { campaignIds = [], region = '', baseUrl = 'http
 const matches = (m, kw) => `${m.title} ${m.text}`.toLowerCase().includes(String(kw).toLowerCase());
 
 export function createLemon8({ store, config, log, campaigns = async () => [], classify = null, onNew = null, fetchImpl = globalThis.fetch, now = () => Date.now(), sleep = (ms) => new Promise((r) => setTimeout(r, ms)), pauseMs = PAUSE_MS }) {
-  let running = null, timer = null, last = null, lastError = null, nextAt = 0;
+  let running = null, timer = null, lastReread = 0, last = null, lastError = null, nextAt = 0;
   const base = new URL(config.lemon8BaseUrl);
   const json = (k, d) => { try { const x = JSON.parse(store.kvGet(k) ?? 'null'); return x ?? d; } catch { return d; } };
   const settings = () => ({
@@ -191,8 +191,26 @@ export function createLemon8({ store, config, log, campaigns = async () => [], c
     timer.unref?.();
   }
 
+  // One stored post read again from its own page (for an engagement update). Null when the page is gone.
+  async function reread(m) {
+    const wait = Number(store.kvGet('lemon8BlockedUntil')) || 0;
+    if (wait > now()) throw new Error(`Lemon8 asked this reader to slow down; try again after ${new Date(wait).toISOString().slice(11, 16)} UTC`);
+    const p = /^https:\/\/[\w.-]+\/(@[\w.-]{1,60}\/\d{15,22})(?:\?region=([a-z]{2}))?$/.exec(m.url || '');
+    if (!p) return null;
+    await running;
+    await sleep(Math.max(0, lastReread + pauseMs - now())); // the same pause between requests as a run
+    lastReread = now();
+    try {
+      const data = await page(`/${p[1]}`, p[2]), fresh = data && toMention(data, { campaignIds: m.campaignIds, region: p[2] || '', baseUrl: base.origin });
+      return fresh && fresh.id === m.id ? { ...fresh, sentiment: m.sentiment } : null;
+    } catch (e) {
+      if (e instanceof Refused) store.kvSet('lemon8BlockedUntil', String(now() + COOL_DOWN_MS));
+      throw e;
+    }
+  }
+
   return {
-    run, schedule,
+    run, schedule, reread,
     done: () => running || Promise.resolve(),
     stop() { clearInterval(timer); timer = null; },
     async status() {

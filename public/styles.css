@@ -312,3 +312,12 @@ html,body{overflow-x:clip}
 /* Long lists: the browser skips layout and painting for rows that are off screen (they keep a reserved size,
    so scrolling and the scrollbar stay steady). */
 article.row,article.glass.card{content-visibility:auto;contain-intrinsic-size:auto 260px}
+
+/* My Data: the three-dot menu (over the page, so no row can cut it off), the bar for selected posts, card checkbox. */
+.row-menu{position:fixed;z-index:70;min-width:226px;max-width:calc(100vw - 16px);max-height:calc(100vh - 16px);overflow-y:auto;box-sizing:border-box;padding:6px;border-radius:14px;border:1px solid var(--border);background:var(--pop);box-shadow:0 18px 50px -12px rgba(0,0,0,.45)}
+.row-menu [role=menuitem]:hover,.row-menu [role=menuitem]:focus-visible{background:var(--chip)!important}
+.select-bar{position:sticky;top:8px;z-index:30;display:flex;flex-direction:column;gap:10px;padding:10px 12px;border-radius:18px;border:1px solid var(--border);background:var(--pop);box-shadow:0 12px 34px -16px rgba(0,0,0,.45)}
+.card-check{position:absolute;top:16px;right:16px;z-index:2;width:32px;height:32px;border-radius:10px;display:flex;align-items:center;justify-content:center;background:rgba(5,10,22,.6);cursor:pointer}
+.card-check input{width:18px;height:18px;margin:0;accent-color:var(--cta);cursor:pointer}
+.select-acts{display:flex;flex-wrap:wrap;align-items:center;gap:6px}
+@media (max-width:760px){.select-acts{flex-wrap:nowrap;overflow-x:auto;scrollbar-width:none}.select-acts::-webkit-scrollbar{display:none}.select-acts>*{flex:none}}

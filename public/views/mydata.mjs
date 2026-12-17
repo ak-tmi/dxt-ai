@@ -4,6 +4,7 @@ import { Loading, ErrorBox, Empty, Avatar, DataNote, CampTag, roleStyle, ROLE_LA
 import { toParagraphs } from '../text.mjs';
 import { VideoAnalysis } from './video.mjs';
 import { Translation } from './translate.mjs';
+import { ICONS, RowMenu, SelectionBar, ExcludeManyDialog, PostActivity, FollowBadge, usePostActions, isFollowed, askText, SOCIAL } from './postactions.mjs';
 
 // A mention's campaigns as objects, in campaign order (own brand first, then competitors, then topics).
 const campsOf = (m, campaigns) => campaigns.filter((c) => m.campaignIds.includes(c.id));
@@ -90,18 +91,19 @@ function Thumb({ m, ratio = '4 / 3', big }) {
     <span style="position: relative; font-size: 14px; font-weight: 700; line-height: 1.35; display: -webkit-box; -webkit-line-clamp: 4; -webkit-box-orient: vertical; overflow: hidden">${m.title || m.text}</span></span>`;
 }
 
-function GalleryCard({ m, q, on, onPick }) {
+function GalleryCard({ m, q, on, onPick, checked, onCheck }) {
   const { tz, campaigns, t } = useApp();
   const tone = SENT_TONE[m.sentiment] || SENT_TONE.null;
   const camps = campsOf(m, campaigns);
   const hasImg = Boolean(safeUrl(m.image));
-  return html`<article class="glass card" style=${`border-radius: 20px; display: flex; outline: 2px solid ${on ? 'var(--accent-text)' : 'transparent'}`}>
+  return html`<article class="glass card" style=${`position: relative; border-radius: 20px; display: flex; outline: ${on ? 2 : checked ? 1 : 2}px solid ${on || checked ? 'var(--accent-text)' : 'transparent'}`}>
+    <label class="card-check" title="Select"><input type="checkbox" aria-label=${`Select post by ${m.author}`} checked=${checked} onChange=${onCheck} /></label>
     <button type="button" onClick=${onPick} aria-pressed=${on} style="flex: 1; min-width: 0; text-align: left; background: transparent; border: 0; color: inherit; padding: 10px; border-radius: 20px; display: flex; flex-direction: column; gap: 8px">
       <${Thumb} m=${m} />
       <span style="display: flex; align-items: center; gap: 6px; min-width: 0; padding: 0 2px">
         <${Avatar} name=${m.author} channelId=${m.channelId} src=${m.avatar} size=${22} />
         <span style="font-size: 12px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap">${m.author}</span>
-        <span style="margin-left: auto; flex: none; display: inline-flex; align-items: center; gap: 5px; font-size: 11px; color: var(--muted); font-variant-numeric: tabular-nums"><${LangTag} m=${m} /><${PostTime} at=${m.publishedAt} tz=${tz} /></span>
+        <span style="margin-left: auto; flex: none; display: inline-flex; align-items: center; gap: 5px; font-size: 11px; color: var(--muted); font-variant-numeric: tabular-nums"><${FollowBadge} m=${m} /><${LangTag} m=${m} /><${PostTime} at=${m.publishedAt} tz=${tz} /></span>
       </span>
       ${hasImg && (m.title || m.text) ? html`<span style="font-size: 13px; font-weight: 700; line-height: 1.35; padding: 0 2px; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden"><${Highlight} text=${m.title || m.text} q=${q} /></span>` : null}
       ${m.title && m.text ? html`<span style="font-size: 12px; line-height: 1.45; color: var(--muted); padding: 0 2px; white-space: pre-wrap; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden"><${Highlight} text=${m.text} q=${q} /></span>` : null}
@@ -168,7 +170,7 @@ function Media({ m }) {
   </div>`;
 }
 
-function Detail({ m, q, onClose, onDelete, onExclude }) {
+function Detail({ m, q, onClose, onNoise, onExclude, actions, rev }) {
   const { tz, campaigns, t, notify, openAgent } = useApp();
   const tone = SENT_TONE[m.sentiment] || SENT_TONE.null;
   const camps = campsOf(m, campaigns);
@@ -215,9 +217,12 @@ function Detail({ m, q, onClose, onDelete, onExclude }) {
     <div style="display: flex; flex-wrap: wrap; gap: 6px">
       ${url ? html`<a href=${url} target="_blank" rel="noopener noreferrer" style="height: 34px; padding: 0 12px; border-radius: 999px; background: var(--cta); color: var(--on-cta); font-size: 12px; font-weight: 600; display: inline-flex; align-items: center; gap: 6px"><svg aria-hidden="true" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M15 3h6v6M10 14 21 3M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/></svg>Open source</a>
         <button type="button" onClick=${copy} style=${act}>Copy URL</button>` : null}
-      <button type="button" onClick=${() => openAgent(`What is this post about and why does it matter? Author: ${m.author}. Text: ${(m.title ? `${m.title} — ` : '') + m.text.slice(0, 600)}`)} style=${act}>Ask the agent</button>
+      <button type="button" onClick=${() => openAgent(askText(m))} style=${act}>Ask the agent</button>
+      <button type="button" disabled=${Boolean(actions.job)} onClick=${() => actions.engagement([m.id])} style=${act}>Update engagements</button>
+      <button type="button" disabled=${Boolean(actions.job)} onClick=${() => actions.comments([m.id])} style=${act}>Retrieve comments</button>
+      ${SOCIAL.includes(m.channelId) ? html`<button type="button" disabled=${Boolean(actions.job)} onClick=${() => (isFollowed(m) ? actions.unfollow([m.id]) : actions.follow([m.id]))} style=${act}>${isFollowed(m) ? 'Stop following' : 'Follow post'}</button>` : null}
       <button type="button" onClick=${onExclude} style=${act}>Exclude account</button>
-      <button type="button" onClick=${onDelete} style=${`${act}; color: var(--neg-text)`}>Delete</button>
+      <button type="button" onClick=${onNoise} style=${`${act}; color: var(--neg-text)`}>Mark Noise</button>
     </div>
     <${Media} m=${m} />
     <${VideoAnalysis} m=${m} />
@@ -237,6 +242,7 @@ function Detail({ m, q, onClose, onDelete, onExclude }) {
     <dl style="margin: 0; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px">
       ${metricsFor(m).map(([k, v]) => html`<div style=${tile}><dt style="font-size: 12px; color: var(--muted)">${k}</dt><dd style="margin: 4px 0 0; font-family: var(--font-d); font-weight: 700; font-size: 19px; letter-spacing: -0.03em; font-variant-numeric: tabular-nums; white-space: nowrap; overflow: hidden; text-overflow: ellipsis" title=${v}>${v}</dd></div>`)}
     </dl>
+    <${PostActivity} m=${m} rev=${rev} actions=${actions} />
   </aside>`;
 }
 
@@ -288,7 +294,9 @@ function useInfinite(baseParams) {
     for (const r of gone) if (counts[r.channelId]) counts[r.channelId]--;
     return { ...s, rows: s.rows.filter((r) => !ids.includes(r.id)), total: Math.max(0, s.total - gone.length), sent, counts };
   });
-  return { ...st, more, retry, reset, drop };
+  // Put updated posts in place, without moving or reloading the list.
+  const patch = (map) => set((s) => ({ ...s, rows: s.rows.map((r) => (map.has(r.id) ? { ...r, ...map.get(r.id) } : r)) }));
+  return { ...st, more, retry, reset, drop, patch };
 }
 
 // Re-observes whenever \`dep\` changes, so a load that leaves the marker on screen still triggers the next one.
@@ -361,7 +369,8 @@ export function MyData() {
   const [qDraft, setQDraft] = useState(fromUrl.q);
   const [sel, setSel] = useState([]);
   const [exFor, setExFor] = useState(null);
-  const [menuFor, setMenuFor] = useState(null);
+  const [exMany, setExMany] = useState(null);
+  const [menu, setMenu] = useState(null); // { m, at: the button that opened it }
   const initialView = ['list', 'gallery'].includes(new URLSearchParams(location.search).get('view')) ? new URLSearchParams(location.search).get('view') : pref.get('mydataView', 'list');
   const [view, setViewRaw] = useState(initialView);
   // On a phone the filters start closed, so the mentions are the first thing on screen.
@@ -382,12 +391,20 @@ export function MyData() {
   const atLabel = !f.at ? '' : /^\d{1,2}$/.test(f.at) ? `today ${f.at.padStart(2, '0')}:00–${f.at.padStart(2, '0')}:59` : new Intl.DateTimeFormat('en-GB', { timeZone: 'UTC', weekday: 'short', day: 'numeric', month: 'short' }).format(new Date(`${f.at}T00:00:00Z`));
   const set = (patch) => setF({ ...f, ...patch });
 
-  const del = async (ids) => {
+  // Figures, comments and follows of posts on screen. `rev` makes the open detail panel read its activity again.
+  const [rev, setRev] = useState(0);
+  const refollow = async () => {
+    try { const by = new Map((await api('/api/posts/status')).follows.map((x) => [x.id, x])); inf.patch(new Map(inf.rows.map((m) => [m.id, { follow: by.get(m.id) }]))); } catch { /* the badge shows on the next load */ }
+  };
+  const actions = usePostActions({ patch: inf.patch, onChanged: (follows) => { setRev((n) => n + 1); if (follows) refollow(); } });
+  const toggle = (id) => setSel((cur) => (cur.includes(id) ? cur.filter((x) => x !== id) : [...cur, id]));
+  const noise = async (ids) => {
     try {
-      const r = await api('/api/deleted', { method: 'POST', body: { ids } });
+      const r = { returned: 0 };
+      for (let i = 0; i < ids.length; i += 1000) r.returned += (await api('/api/deleted', { method: 'POST', body: { ids: ids.slice(i, i + 1000) } })).returned || 0;
       dispatchEvent(new Event('quota-changed'));
-      notify({ msg: `${ids.length} ${ids.length === 1 ? 'post' : 'posts'} moved to Deleted posts.${r.returned ? ` ${fmtN(r.returned)} ${r.returned === 1 ? 'message' : 'messages'} returned to your quota.` : ''}`, undo: async () => { await api('/api/deleted/restore', { method: 'POST', body: { ids } }); dispatchEvent(new Event('quota-changed')); reload(); side.reloadCounts(); } });
-      inf.drop(ids); setSel(sel.filter((x) => !ids.includes(x))); side.reloadCounts();
+      notify({ msg: `${ids.length} ${ids.length === 1 ? 'post' : 'posts'} marked as noise.${r.returned ? ` ${fmtN(r.returned)} ${r.returned === 1 ? 'message' : 'messages'} returned to your quota.` : ''}`, undo: async () => { for (let i = 0; i < ids.length; i += 1000) await api('/api/deleted/restore', { method: 'POST', body: { ids: ids.slice(i, i + 1000) } }); dispatchEvent(new Event('quota-changed')); reload(); side.reloadCounts(); } });
+      inf.drop(ids); setSel((cur) => cur.filter((x) => !ids.includes(x))); side.reloadCounts();
     } catch (e) { notify({ msg: e.message }); }
   };
   const afterExclude = async ({ key, error: err }) => {
@@ -396,6 +413,25 @@ export function MyData() {
     notify({ msg: `${m.author} is excluded.`, undo: async () => { await api(`/api/excluded/${encodeURIComponent(key)}`, { method: 'DELETE' }); reload(); side.reloadCounts(); } });
     reload(); side.reloadCounts();
   };
+  const afterExcludeMany = async ({ keys, error: err }) => {
+    setExMany(null);
+    if (err) return notify({ msg: err.message });
+    dispatchEvent(new Event('quota-changed'));
+    notify({ msg: `${keys.length} ${keys.length === 1 ? 'account is' : 'accounts are'} excluded.`, undo: async () => { await api('/api/excluded/remove', { method: 'POST', body: { keys } }); dispatchEvent(new Event('quota-changed')); reload(); side.reloadCounts(); } });
+    setSel([]); setOpenId(null); reload(); side.reloadCounts();
+  };
+  // Everything that can be done to one post, for the three-dot menu.
+  const menuItems = (m) => [
+    { icon: ICONS.stats, label: 'Update engagements', run: () => actions.engagement([m.id]) },
+    { icon: ICONS.comments, label: 'Retrieve comments', run: () => actions.comments([m.id], { onOne: setOpenId }) },
+    SOCIAL.includes(m.channelId) && (isFollowed(m) ? { icon: ICONS.follow, label: 'Stop following', run: () => actions.unfollow([m.id]) } : { icon: ICONS.follow, label: 'Follow post (3 days)', run: () => actions.follow([m.id]) }),
+    '-',
+    safeUrl(m.url) && { icon: ICONS.open, label: 'Open original', href: safeUrl(m.url) },
+    { icon: ICONS.ask, label: 'Ask the agent about it', run: () => openAgent(askText(m)) },
+    '-',
+    { icon: ICONS.exclude, label: 'Exclude account', run: () => setExFor(m) },
+    { icon: ICONS.noise, label: 'Mark Noise', tone: 'var(--neg-text)', run: () => noise([m.id]) },
+  ];
 
   const counts = data?.channelCounts || {};
   const totalAll = Object.values(counts).reduce((a, b) => a + b, 0);
@@ -552,29 +588,28 @@ export function MyData() {
         ${fromUrl.q && f.q === fromUrl.q ? html`<span style="display: inline-flex; align-items: center; gap: 6px; height: 30px; padding: 0 6px 0 12px; border-radius: 999px; background: var(--cta-soft); color: var(--accent-text); font-weight: 600; max-width: 100%"><span style="overflow: hidden; text-overflow: ellipsis; white-space: nowrap">${/^"[^"]+"$/.test(f.q) ? 'Posts with' : 'Posts with any of:'} ${f.q}</span><button type="button" aria-label="Remove the search" onClick=${() => { setQDraft(''); set({ q: '' }); }} style="flex: none; width: 22px; height: 22px; border-radius: 999px; border: 0; background: transparent; color: inherit; font-size: 15px; line-height: 1">×</button></span>` : null}
       </div>` : null}
       <div style="display: flex; flex-wrap: wrap; align-items: center; gap: 8px 10px; padding: 0 4px">
-        ${view === 'list' ? html`<label style="display: inline-flex; align-items: center; gap: 8px; font-size: 13px; color: var(--muted); margin-right: 6px"><input type="checkbox" checked=${allSel} onChange=${() => setSel(allSel ? [] : rows.map((m) => m.id))} style="width: 16px; height: 16px; margin: 0; accent-color: var(--cta)" />Select all</label>` : null}
+        ${rows.length ? html`<label style="display: inline-flex; align-items: center; gap: 8px; font-size: 13px; color: var(--muted); margin-right: 6px"><input type="checkbox" checked=${allSel} onChange=${() => setSel(allSel ? [] : rows.map((m) => m.id))} style="width: 16px; height: 16px; margin: 0; accent-color: var(--cta)" />Select all</label>` : null}
         <span class="glass" style=${glassBtn}><span style="color: var(--label)">Sort by</span> ${{ newest: 'Time', oldest: 'Time', reach: 'Reach', engagement: 'Engagement' }[f.sort]} ${CHEV}
           <select aria-label="Sort by" value=${f.sort === 'oldest' ? 'newest' : f.sort} onChange=${(e) => set({ sort: e.currentTarget.value })} style=${selectOverlay}><option value="newest">Time</option><option value="reach">Reach</option><option value="engagement">Engagement</option></select></span>
         ${f.sort === 'newest' || f.sort === 'oldest' ? html`<button type="button" class="glass" onClick=${() => set({ sort: f.sort === 'newest' ? 'oldest' : 'newest' })} style=${glassBtn}>${f.sort === 'newest' ? 'Newest' : 'Oldest'} ${CHEV}</button>` : null}
-        ${sel.length ? html`<span style="font-size: 13px; font-weight: 700; margin-left: 6px">${sel.length} selected</span>
-          <button type="button" onClick=${() => del(sel)} style="height: 36px; padding: 0 14px; border-radius: 999px; border: 1px solid var(--neg-text); background: transparent; color: var(--neg-text); font-size: 13px; font-weight: 600">Delete</button>` : null}
         ${inf.total > inf.startTotal ? html`<button type="button" onClick=${() => { window.scrollTo(0, 0); reload(); }} style="margin-left: auto; height: 32px; padding: 0 14px; border-radius: 999px; border: 0; background: var(--cta-soft); color: var(--accent-text); font-size: 12px; font-weight: 700">${fmtN(inf.total - inf.startTotal)} new · Show newest</button>` : null}
       </div>
+      <${SelectionBar} posts=${rows.filter((m) => sel.includes(m.id))} actions=${actions} onNoise=${noise} onExclude=${() => setExMany(rows.filter((m) => sel.includes(m.id)))} onClear=${() => setSel([])} />
 
-      ${error ? html`<${ErrorBox} error=${error} onRetry=${reload} />` : loading && !data ? html`<${Loading} />` : !rows.length ? html`<${Empty} title=${t.noData} body="Change the filters, the period or the campaigns." />` : view === 'gallery' ? html`<div style="display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 230px), 1fr)); gap: 14px">${rows.map((m) => html`<${GalleryCard} m=${m} q=${f.q} on=${m.id === openId} onPick=${() => setOpenId(m.id === openId ? null : m.id)} />`)}</div>` : rows.map((m) => {
+      ${error ? html`<${ErrorBox} error=${error} onRetry=${reload} />` : loading && !data ? html`<${Loading} />` : !rows.length ? html`<${Empty} title=${t.noData} body="Change the filters, the period or the campaigns." />` : view === 'gallery' ? html`<div style="display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 230px), 1fr)); gap: 14px">${rows.map((m) => html`<${GalleryCard} m=${m} q=${f.q} on=${m.id === openId} onPick=${() => setOpenId(m.id === openId ? null : m.id)} checked=${sel.includes(m.id)} onCheck=${() => toggle(m.id)} />`)}</div>` : rows.map((m) => {
         const tone = SENT_TONE[m.sentiment] || SENT_TONE.null;
         const camps = campsOf(m, campaigns);
         // Clicking a row (not one of its links, buttons or the checkbox) opens it in the detail panel.
         const pick = (e) => { if (e.target.closest('a, button, input, select, label, [role=menu]')) return; setOpenId(m.id === openId ? null : m.id); };
         return html`<article class="glass row" tabindex="0" aria-current=${m.id === openId ? 'true' : null} onClick=${pick} onKeyDown=${(e) => { if (e.key === 'Enter' && e.target === e.currentTarget) setOpenId(m.id === openId ? null : m.id); }} style=${`border-radius: 20px; padding: 16px; display: flex; flex-wrap: wrap; gap: 14px 18px; align-items: flex-start; cursor: pointer; ${m.id === openId ? 'outline: 2px solid var(--accent-text);' : sel.includes(m.id) ? 'outline: 1px solid var(--accent-text);' : ''}`}>
-          <input type="checkbox" aria-label=${`Select post by ${m.author}`} checked=${sel.includes(m.id)} onChange=${() => setSel(sel.includes(m.id) ? sel.filter((x) => x !== m.id) : [...sel, m.id])} style="width: 16px; height: 16px; margin: 3px 0 0; accent-color: var(--cta)" />
+          <input type="checkbox" aria-label=${`Select post by ${m.author}`} checked=${sel.includes(m.id)} onChange=${() => toggle(m.id)} style="width: 16px; height: 16px; margin: 3px 0 0; accent-color: var(--cta)" />
           <div style="flex: 999 1 320px; min-width: 0; display: flex; flex-direction: column; gap: 7px">
             <div style="display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; font-size: 12px; color: var(--label)">
               <${Avatar} name=${m.author} channelId=${m.channelId} src=${m.avatar} size=${24} />
               <span style="font-size: 13px; font-weight: 700; color: var(--text)">${m.author}</span>
               ${m.handle ? html`<span>${m.handle}</span>` : null}
               <span style="display: inline-flex; align-items: center; gap: 4px; padding: 2px 8px; border-radius: 999px; background: var(--chip); color: var(--muted); font-size: 11px; font-weight: 500">${CH_ICON[m.channelId] || null}${m.channel}</span>
-              <${LangTag} m=${m} />
+              <${LangTag} m=${m} /><${FollowBadge} m=${m} />
               <span style="margin-left: auto; font-variant-numeric: tabular-nums"><${PostTime} at=${m.publishedAt} tz=${tz} none="No time" /></span>
             </div>
             ${m.title ? html`<a href=${safeUrl(m.url)} target="_blank" rel="noopener noreferrer" style="font-size: 15px; font-weight: 700; line-height: 1.35; color: var(--text)"><${Highlight} text=${m.title} q=${f.q} /></a>` : null}
@@ -597,14 +632,9 @@ export function MyData() {
           <dl style="flex: 1 1 264px; max-width: 300px; margin: 0; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px 8px; border-left: 1px solid var(--border); padding-left: 16px; box-sizing: border-box">
             ${metricsFor(m).map(([k, val]) => html`<div style="min-width: 0"><dd style="margin: 0; font-family: var(--font-d); font-weight: 700; font-size: 15px; letter-spacing: -0.02em; font-variant-numeric: tabular-nums; white-space: nowrap; overflow: hidden; text-overflow: ellipsis" title=${val}>${val}</dd><dt style="font-size: 11px; color: var(--label)">${k}</dt></div>`)}
           </dl>
-          <div style="display: flex; flex-direction: column; gap: 6px; position: relative">
-            <button type="button" aria-label=${`Delete post by ${m.author}`} title="Delete" onClick=${() => del([m.id])} style="width: 36px; height: 36px; border-radius: 999px; border: 1px solid var(--border); background: transparent; color: var(--muted); display: inline-flex; align-items: center; justify-content: center"><svg aria-hidden="true" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18M8 6V4h8v2M19 6l-1 14H6L5 6M10 11v6M14 11v6"/></svg></button>
-            <button type="button" aria-label="More actions" aria-expanded=${menuFor === m.id} onClick=${() => setMenuFor(menuFor === m.id ? null : m.id)} style="width: 36px; height: 36px; border-radius: 999px; border: 1px solid var(--border); background: transparent; color: var(--muted); display: inline-flex; align-items: center; justify-content: center"><svg aria-hidden="true" width="15" height="15" viewBox="0 0 24 24" fill="currentColor"><circle cx="12" cy="5" r="1.8"/><circle cx="12" cy="12" r="1.8"/><circle cx="12" cy="19" r="1.8"/></svg></button>
-            ${menuFor === m.id ? html`<div role="menu" style="position: absolute; right: 0; top: 84px; z-index: 20; min-width: 200px; padding: 6px; border-radius: 14px; border: 1px solid var(--border); background: var(--pop); box-shadow: var(--glass-shadow)">
-              <button type="button" role="menuitem" onClick=${() => { setMenuFor(null); setExFor(m); }} style="width: 100%; min-height: 38px; padding: 0 10px; border-radius: 10px; border: 0; background: transparent; color: var(--text); font-size: 13px; font-weight: 600; text-align: left">Exclude account</button>
-              ${safeUrl(m.url) ? html`<a role="menuitem" href=${safeUrl(m.url)} target="_blank" rel="noopener noreferrer" onClick=${() => setMenuFor(null)} style="display: flex; align-items: center; min-height: 38px; padding: 0 10px; border-radius: 10px; font-size: 13px; font-weight: 600">Open original</a>` : null}
-              <button type="button" role="menuitem" onClick=${() => { setMenuFor(null); openAgent(`What is this post about and why does it matter? Author: ${m.author}. Text: ${(m.title ? `${m.title} — ` : '') + m.text.slice(0, 600)}`); }} style="width: 100%; min-height: 38px; padding: 0 10px; border-radius: 10px; border: 0; background: transparent; color: var(--text); font-size: 13px; font-weight: 600; text-align: left">Ask the agent about it</button>
-            </div>` : null}
+          <div style="display: flex; flex-direction: column; gap: 6px">
+            <button type="button" aria-label=${`Mark post by ${m.author} as noise`} title="Mark Noise" onClick=${() => noise([m.id])} style="width: 36px; height: 36px; border-radius: 999px; border: 1px solid var(--border); background: transparent; color: var(--muted); display: inline-flex; align-items: center; justify-content: center">${ICONS.noise}</button>
+            <button type="button" aria-label=${`More actions for post by ${m.author}`} aria-haspopup="menu" aria-expanded=${menu?.m.id === m.id} onClick=${(e) => setMenu(menu?.m.id === m.id ? null : { m, at: e.currentTarget })} style="width: 36px; height: 36px; border-radius: 999px; border: 1px solid var(--border); background: transparent; color: var(--muted); display: inline-flex; align-items: center; justify-content: center"><svg aria-hidden="true" width="15" height="15" viewBox="0 0 24 24" fill="currentColor"><circle cx="12" cy="5" r="1.8"/><circle cx="12" cy="12" r="1.8"/><circle cx="12" cy="19" r="1.8"/></svg></button>
           </div>
         </article>`;
       })}
@@ -619,7 +649,10 @@ export function MyData() {
         </div>` : null}
       ${data?.meta?.complete && data.meta.syncedAt ? html`<p style="margin: 0; font-size: 12px; color: var(--label)">Data: DXT360 My Data, synced ${new Intl.DateTimeFormat('en-GB', { timeZone: tz, hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }).format(new Date(data.meta.syncedAt))} ${tz === 'Asia/Jakarta' ? 'WIB' : tz}.</p>` : null}
     </section>
-    ${openM ? html`<${Detail} m=${openM} q=${f.q} onClose=${() => setOpenId(null)} onDelete=${() => { del([openM.id]); setOpenId(null); }} onExclude=${() => setExFor(openM)} />` : null}
+    ${openM ? html`<${Detail} m=${openM} q=${f.q} onClose=${() => setOpenId(null)} onNoise=${() => { noise([openM.id]); setOpenId(null); }} onExclude=${() => setExFor(openM)} actions=${actions} rev=${rev} />` : null}
   </div>
+  ${menu ? html`<${RowMenu} at=${menu.at} label=${`Actions for post by ${menu.m.author}`} items=${menuItems(menu.m)} onClose=${() => setMenu(null)} />` : null}
+  ${actions.dialog}
+  ${exMany ? html`<${ExcludeManyDialog} posts=${exMany} onClose=${() => setExMany(null)} onDone=${afterExcludeMany} />` : null}
   ${exFor ? html`<${ExcludeDialog} mention=${exFor} onClose=${() => setExFor(null)} onDone=${afterExclude} />` : null}`;
 }

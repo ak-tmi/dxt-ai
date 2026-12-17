@@ -136,7 +136,7 @@ export function Webhooks() {
   </section>`;
 }
 
-// Plan quota: messages held and active campaigns. Deleting posts or removing a campaign returns quota.
+// Plan quota: messages held and active campaigns. Marking posts as noise or removing a campaign returns quota.
 export const quotaChanged = () => dispatchEvent(new Event('quota-changed'));
 export function useQuota() {
   const q = useData('/api/quota');
@@ -165,10 +165,10 @@ export function Quota() {
   };
   const INPUT = 'height: 36px; padding: 0 10px; border-radius: 10px; border: 1px solid var(--border); background: var(--surface2); color: var(--text); font: inherit; font-size: 13px; width: 100%; box-sizing: border-box';
   return html`<section id="quota" class="glass" aria-labelledby="q-h" style=${SECTION}>
-    <div><h2 id="q-h" style=${H2}>Plan and quota</h2><p style=${SUB}>Messages held and active campaigns count against your plan. Deleting posts, excluding an account or removing a campaign returns quota at once.</p></div>
-    ${d.messages.full ? html`<p role="alert" style="margin: 0; padding: 10px 12px; border-radius: 12px; background: var(--neg-soft); color: var(--neg-text); font-size: 13px; font-weight: 600">The message quota is full, so new mentions are not being collected. Delete posts or remove a campaign to free space.</p>` : null}
+    <div><h2 id="q-h" style=${H2}>Plan and quota</h2><p style=${SUB}>Messages held and active campaigns count against your plan. Marking posts as noise, excluding an account or removing a campaign returns quota at once.</p></div>
+    ${d.messages.full ? html`<p role="alert" style="margin: 0; padding: 10px 12px; border-radius: 12px; background: var(--neg-soft); color: var(--neg-text); font-size: 13px; font-weight: 600">The message quota is full, so new mentions are not being collected. Mark posts as noise or remove a campaign to free space.</p>` : null}
     <div style="display: flex; flex-wrap: wrap; gap: 12px"><${Meter} label="Messages" part=${d.messages} unit="messages" /><${Meter} label="Campaigns" part=${d.campaigns} unit="campaigns" /></div>
-    <p style="margin: 0; font-size: 12px; color: var(--label)">Returned so far: ${fmtN(d.returned.deletedPosts)} deleted ${d.returned.deletedPosts === 1 ? 'post' : 'posts'} (kept 30 days in Deleted posts, restorable) and ${fmtN(d.returned.removedCampaigns)} removed ${d.returned.removedCampaigns === 1 ? 'campaign' : 'campaigns'}. Messages counted are those this app holds now; periods you have not opened yet are not loaded.</p>
+    <p style="margin: 0; font-size: 12px; color: var(--label)">Returned so far: ${fmtN(d.returned.deletedPosts)} ${d.returned.deletedPosts === 1 ? 'post' : 'posts'} marked as noise (kept 30 days under Noise, restorable) and ${fmtN(d.returned.removedCampaigns)} removed ${d.returned.removedCampaigns === 1 ? 'campaign' : 'campaigns'}. Messages counted are those this app holds now; periods you have not opened yet are not loaded.</p>
     ${edit ? html`<form onSubmit=${save} style="display: flex; flex-wrap: wrap; gap: 8px; align-items: flex-end">
       <label style="flex: 1 1 160px; display: flex; flex-direction: column; gap: 4px; font-size: 12px; color: var(--muted)">Message quota<input type="number" min="100" step="1" value=${edit.messages} onInput=${(e) => setEdit({ ...edit, messages: e.currentTarget.value })} style=${INPUT} /></label>
       <label style="flex: 1 1 160px; display: flex; flex-direction: column; gap: 4px; font-size: 12px; color: var(--muted)">Campaign quota<input type="number" min="1" step="1" value=${edit.campaigns} onInput=${(e) => setEdit({ ...edit, campaigns: e.currentTarget.value })} style=${INPUT} /></label>

@@ -84,7 +84,7 @@ function App() {
       <${Icon} name="key" size=${16} /><span>DXT360 credentials are not set, so there is no data yet. Run <code>npm run setup</code> in the project folder, then restart.</span>
       <a class="btn btn-sm" href="/setup">${t.connection}</a></div>` : null}
     ${status.data?.demo ? html`<div class="banner banner-info" role="status"><span><strong>Mock mode.</strong> Synthetic data and canned AI replies from the local mock; nothing here is real DXT360 data.</span></div>` : null}
-    ${quota?.messages?.full ? html`<div class="banner" role="alert"><span><strong>Message quota full.</strong> New mentions are not being collected. Delete posts or remove a campaign to free space.</span><a class="btn btn-sm" href="/setup#quota">Plan and quota</a></div>`
+    ${quota?.messages?.full ? html`<div class="banner" role="alert"><span><strong>Message quota full.</strong> New mentions are not being collected. Mark posts as noise or remove a campaign to free space.</span><a class="btn btn-sm" href="/setup#quota">Plan and quota</a></div>`
       : quota?.messages?.percent >= 90 ? html`<div class="banner banner-info" role="status"><span>Message quota is ${quota.messages.percent}% used (${quota.messages.remaining.toLocaleString('en-US')} left).</span><a class="btn btn-sm" href="/setup#quota">Plan and quota</a></div>` : null}
     <${Header} path=${path} lang=${lang} setLang=${setLang} theme=${theme} setTheme=${setTheme} />
     <main id="main" class="page"><${View} /></main>

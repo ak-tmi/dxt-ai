@@ -9,7 +9,9 @@ import path from 'node:path';
 
 const run = promisify(execFile);
 export const SERVICE = 'dxt360-orbital';
-export const SECRET_KEYS = ['DXT360_USERNAME', 'DXT360_PASSWORD', 'DXT360_API_KEY', 'OPENROUTER_API_KEY'];
+export const SECRET_KEYS = ['DXT360_USERNAME', 'DXT360_PASSWORD', 'DXT360_API_KEY', 'OPENROUTER_API_KEY',
+  // Optional: live comment lookup on YouTube, TikTok and Instagram, Facebook (comments.mjs).
+  'YOUTUBE_API_KEY', 'TIKHUB_API_KEY', 'APIFY_API_KEY'];
 const NAME_RE = /^[A-Z0-9_]+$/;
 
 export const hasKeychain = () => process.platform === 'darwin';

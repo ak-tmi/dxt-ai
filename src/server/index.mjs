@@ -16,6 +16,8 @@ import { createTagger } from './tagger.mjs';
 import { createVideo } from './video.mjs';
 import { createVideoNews } from './videonews.mjs';
 import { createLemon8 } from './lemon8.mjs';
+import { createCommentLookup } from './comments.mjs';
+import { createEngage } from './engage.mjs';
 import { createAccounts } from './accounts.mjs';
 import { createSessions } from './session.mjs';
 import { HttpError, sendJson, securityHeaders, cspHeader, createRateLimiter, sameOrigin, safeEqual, parseCookies } from './http.mjs';
@@ -69,8 +71,11 @@ export async function createServer({ env = process.env, secrets: injected, store
   const sync = createSync({ dxt, store, log, onNew: (ms) => { tagger.kick(); videoNews.kick(); return hooks.onNewMentions(ms, notExcluded); }, isPaused: () => gate.full(),
     getCampaignIds: async () => { const gone = removedCampaigns(); return (await cache.wrap('campaigns', () => dxt.campaigns(), 10 * 60_000)).map((c) => c.id).filter((id) => !gone.has(id)); },
     pageDelayMs: Number(env.SYNC_PAGE_DELAY_MS ?? 250) });
-  const api = createApi({ config, dxt, ai, store, cache, sync, log, hooks, gate, tagger, video, videoNews, lemon8, accounts, sessions, shared });
+  // Engagement updates, comments and followed posts.
+  const engage = createEngage({ store, dxt, lemon8, config, log, visible: shown, lookup: createCommentLookup({ secrets, config }), syncNow: () => sync.run(), tickMs: Number(env.FOLLOW_TICK_MS) || undefined });
+  const api = createApi({ config, dxt, ai, store, cache, sync, log, hooks, gate, tagger, video, videoNews, lemon8, engage, accounts, sessions, shared });
   lemon8.schedule();
+  engage.schedule();
 
   // index.html: the inline import map is allowed by hash, nothing else inline can run.
   const indexHtml = fs.readFileSync(path.join(PUBLIC, 'index.html'), 'utf8');
@@ -171,7 +176,7 @@ export async function createServer({ env = process.env, secrets: injected, store
   server.requestTimeout = 180_000;
   server.headersTimeout = 20_000;
 
-  return { server, config, sources, store, sync, hooks, tagger, video, videoNews, lemon8, accounts, sessions, close: () => new Promise((r) => { lemon8.stop(); server.close(() => { store.close(); r(); }); }) };
+  return { server, config, sources, store, sync, hooks, tagger, video, videoNews, lemon8, engage, accounts, sessions, close: () => new Promise((r) => { lemon8.stop(); engage.stop(); server.close(() => { store.close(); r(); }); }) };
 }
 
 const isMain = process.argv[1] && path.resolve(process.argv[1]) === path.resolve(new URL(import.meta.url).pathname);

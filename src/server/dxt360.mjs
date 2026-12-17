@@ -18,6 +18,18 @@ export function tokenClaims(tk) {
   } catch { return null; }
 }
 
+// A paging position at any moment in time. /latest has no way to ask for one post by id, but its page token is just
+// a position in the newest-first list: base64 of [2, array of 2, the publish time in seconds, a post's uuid]. Built
+// here for "just after this time", it returns the page that starts with the posts of that second (checked against
+// the API's own tokens byte for byte, 17 Dec 2026). seek() below checks that the answer really starts there.
+export function cursorAt(ts, id = '0'.repeat(32)) {
+  const vint = (x) => { const out = []; let n = BigInt(x); while (n > 0x7fn) { out.push(Number(n & 0x7fn) | 0x80); n >>= 7n; } out.push(Number(n)); return out; };
+  const t = BigInt(ts), low = Number(t & 0x0fn), rest = t >> 4n, s = Buffer.from(id);
+  const long = rest > 0n ? [0x70 | low, ...vint(rest)] : [0x60 | low];
+  const str = s.length < 0x1f ? [0x20 | s.length] : [0x3f, ...vint(s.length - 0x1f)];
+  return Buffer.from([2, 0x82, ...long, ...str, ...s]).toString('base64');
+}
+
 export function createDxtClient({ baseUrl, creds, fetchImpl = globalThis.fetch, sleep = (ms) => new Promise((r) => setTimeout(r, ms)) }) {
   let token = null, expiry = 0, inflight = null, claims = null;
   const configured = () => Boolean(creds.DXT360_USERNAME && creds.DXT360_PASSWORD && creds.DXT360_API_KEY);
@@ -81,6 +93,13 @@ export function createDxtClient({ baseUrl, creds, fetchImpl = globalThis.fetch, 
   return {
     configured,
     login,
+    // The page of mentions that starts at `ts` (unix seconds) and goes back in time.
+    async seek({ campaignIds, ts }) {
+      const p = await this.latestPage({ campaignIds, limit: 100, cursor: cursorAt(Math.floor(ts) + 1) });
+      const first = Number(p.items[0]?.published_ts_l);
+      if (p.items.length && Number.isFinite(first) && first > ts + 1) throw new DxtError('DXT360 did not go to the time asked for; its paging may have changed', 502);
+      return p;
+    },
     // What the sign-in told us about the account: numbers only (the API gives no account name).
     account: () => claims,
     async campaigns() {

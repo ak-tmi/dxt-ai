@@ -1,4 +1,4 @@
-// Deleted posts, ported from the canvas board (DeletedPosts.dc.html), on live data.
+// Noise: posts marked as noise in My Data, kept 30 days so they can be restored. Ported from the canvas board (DeletedPosts.dc.html), on live data.
 import { html, useApp, useData, api, useState, CHANNELS, CHANNEL_ORDER, CHANNEL_COLOR, SENT_TONE, initials, safeUrl } from '../lib.mjs';
 import { Loading, ErrorBox, Avatar, CampTag, PostTime, LangTag } from '../components.mjs';
 import { SubNav, useSideCounts } from './mydata.mjs';
@@ -60,7 +60,7 @@ export function Deleted() {
         <span style="font-size: 13px; font-weight: 600; color: var(--text)">${n} ${n === 1 ? 'post' : 'posts'} selected</span>
         <button type="button" onClick=${() => restore(selShown)} style="height: 36px; padding: 0 14px; border-radius: 999px; border: 0; background: var(--cta); color: var(--on-cta); font-size: 13px; font-weight: 700; display: inline-flex; align-items: center; gap: 6px">${RESTORE_ICON}${t.restore}</button>
         <button type="button" onClick=${() => setConfirm(true)} style="height: 36px; padding: 0 14px; border-radius: 999px; border: 1px solid var(--neg-text); background: transparent; color: var(--neg-text); font-size: 13px; font-weight: 700">Delete permanently</button>
-      </div>` : list.length ? html`<span style="margin-left: auto; font-size: 12px; color: var(--label)">Showing ${shown.length} ${shown.length === 1 ? 'post' : 'posts'}${chan === 'all' ? '' : ` on ${CHANNELS[chan]}`} of ${list.length} deleted</span>` : null}
+      </div>` : list.length ? html`<span style="margin-left: auto; font-size: 12px; color: var(--label)">Showing ${shown.length} ${shown.length === 1 ? 'post' : 'posts'}${chan === 'all' ? '' : ` on ${CHANNELS[chan]}`} of ${list.length} marked as noise</span>` : null}
     </div>
 
     ${confirm && n ? html`<div role="alertdialog" aria-label="Confirm permanent delete" style="padding: 14px 16px; border-radius: 16px; background: var(--neg-soft); border: 1px solid var(--neg-text); display: flex; flex-wrap: wrap; align-items: center; gap: 12px">
@@ -79,7 +79,7 @@ export function Deleted() {
           <thead><tr style="background: var(--surface2); text-align: left; color: var(--label); font-size: 12px">
             <th scope="col" style="padding: 10px 6px 10px 14px; width: 28px"><span class="sr">Select</span></th>
             <th scope="col" style="padding: 10px 14px; font-weight: 600">Mention</th><th scope="col" style="padding: 10px 14px; font-weight: 600; white-space: nowrap">Author and source</th>
-            <th scope="col" style="padding: 10px 14px; font-weight: 600; white-space: nowrap">Deleted by</th><th scope="col" style="padding: 10px 14px; font-weight: 600; white-space: nowrap">Date of delete</th>
+            <th scope="col" style="padding: 10px 14px; font-weight: 600; white-space: nowrap">Marked by</th><th scope="col" style="padding: 10px 14px; font-weight: 600; white-space: nowrap">Marked on</th>
             <th scope="col" style="padding: 10px 14px; font-weight: 600; white-space: nowrap">Gone for good</th><th scope="col" style="padding: 10px 14px"><span class="sr">Actions</span></th></tr></thead>
           <tbody>${shown.map((x) => {
             const m = x.mention; const on = sel.includes(x.id); const c = cb(on);
@@ -111,9 +111,9 @@ export function Deleted() {
         </table>
       </div>` : html`
       <div style="padding: 48px 16px; border-radius: 16px; border: 1px dashed var(--border); display: flex; flex-direction: column; align-items: center; gap: 10px; text-align: center">
-        <span aria-hidden="true" style="width: 56px; height: 56px; border-radius: 999px; background: var(--cta-soft); color: var(--accent-text); display: inline-flex; align-items: center; justify-content: center"><svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18M8 6V4h8v2M19 6l-1 14H6L5 6M10 11v6M14 11v6"/></svg></span>
-        <div style="font-family: var(--font-d); font-weight: 700; font-size: 17px">${list.length ? (q ? 'No posts match' : `No deleted ${CHANNELS[chan]} posts`) : 'No deleted posts'}</div>
-        <p style="margin: 0; max-width: 420px; font-size: 13px; color: var(--muted)">${list.length ? 'Pick another channel or clear the search.' : `Posts you delete from My Data wait here for ${days} days, so you can restore them.`}</p>
+        <span aria-hidden="true" style="width: 56px; height: 56px; border-radius: 999px; background: var(--cta-soft); color: var(--accent-text); display: inline-flex; align-items: center; justify-content: center"><svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="m5.7 5.7 12.6 12.6"/></svg></span>
+        <div style="font-family: var(--font-d); font-weight: 700; font-size: 17px">${list.length ? (q ? 'No posts match' : `No ${CHANNELS[chan]} posts marked as noise`) : 'No posts marked as noise'}</div>
+        <p style="margin: 0; max-width: 420px; font-size: 13px; color: var(--muted)">${list.length ? 'Pick another channel or clear the search.' : `Posts you mark as noise in My Data wait here for ${days} days, so you can restore them.`}</p>
         <a href="/my-data" style="margin-top: 4px; height: 36px; padding: 0 14px; border-radius: 999px; background: var(--cta-soft); color: var(--accent-text); font-size: 13px; font-weight: 600; display: inline-flex; align-items: center">Back to My Data</a>
       </div>`}
   </section>`;

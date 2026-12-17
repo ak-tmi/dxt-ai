@@ -5,7 +5,7 @@ import http from 'node:http';
 import { startMock } from '../scripts/mock-dxt360.mjs';
 import { createServer } from '../src/server/index.mjs';
 
-const SECRET = { DXT360_USERNAME: 'mock-user', DXT360_PASSWORD: 'pw-SHOULD-NEVER-LEAK-91', DXT360_API_KEY: 'appcode-SHOULD-NEVER-LEAK-77', OPENROUTER_API_KEY: 'sk-or-SHOULD-NEVER-LEAK-55' };
+const SECRET = { DXT360_USERNAME: 'mock-user', DXT360_PASSWORD: 'pw-SHOULD-NEVER-LEAK-91', DXT360_API_KEY: 'appcode-SHOULD-NEVER-LEAK-77', OPENROUTER_API_KEY: 'sk-or-SHOULD-NEVER-LEAK-55', YOUTUBE_API_KEY: 'yt-SHOULD-NEVER-LEAK-33' };
 let mock, app, base;
 const port = 20000 + Math.floor(Math.random() * 20000);
 const logs = [];
@@ -16,7 +16,7 @@ before(async () => {
   const orig = { log: console.log, warn: console.warn, error: console.error };
   for (const k of Object.keys(orig)) console[k] = (...a) => logs.push(a.join(' '));
   app = await createServer({
-    env: { PORT: String(port), LOGIN: '0', SYNC_PAGE_DELAY_MS: '0', AI_RATE_PER_MIN: '60', WEBHOOK_RETRY_MS: '10,10', TAG_ENABLED: '0', DXT360_BASE_URL: `http://127.0.0.1:${mockPort}`, OPENROUTER_BASE_URL: `http://127.0.0.1:${mockPort}/openrouter` },
+    env: { PORT: String(port), LOGIN: '0', SYNC_PAGE_DELAY_MS: '0', AI_RATE_PER_MIN: '60', WEBHOOK_RETRY_MS: '10,10', TAG_ENABLED: '0', DXT360_BASE_URL: `http://127.0.0.1:${mockPort}`, OPENROUTER_BASE_URL: `http://127.0.0.1:${mockPort}/openrouter`, YOUTUBE_API_BASE_URL: `http://127.0.0.1:${mockPort}/youtube` },
     secrets: { values: SECRET, sources: { DXT360_USERNAME: 'env', DXT360_PASSWORD: 'env', DXT360_API_KEY: 'env', OPENROUTER_API_KEY: 'env' } },
     storeFile: ':memory:',
   });
@@ -868,6 +868,62 @@ test('hosted: health check is always answered; the host name from the platform i
     assert.equal((await req(`/?key=${encodeURIComponent(token)}`, 'demo-app.onrender.com')).status, 200);
     assert.equal((await req('/api/status', 'demo-app.onrender.com', { Cookie: raw.cookie.split(';')[0] })).status, 200);
   } finally { await a.close(); }
+});
+
+test('My Data actions: engagement update, comments, follow and bulk exclude over the API', async () => {
+  const list = (await get('/api/mentions?range=7d&size=500')).j.mentions, of = (ch) => list.filter((m) => m.channelId === ch);
+  const [x, yt] = [of(1)[0], of(7).find((m) => m.media?.video?.id.startsWith('mockvid'))], yt2 = of(7).find((m) => m.media?.video?.id.startsWith('privvid'));
+  const call = async (p, body) => { const r = await post(p, body), t = await r.text(); allText.push(t); return { s: r.status, j: JSON.parse(t) }; };
+  // DXT360 updated the post after it was collected.
+  const raw = mock.items.find((i) => i.uuid_s === x.id);
+  Object.assign(raw, { num_eng_l: 4321, num_likes_l: 4000, updated_ts_l: raw.published_ts_l + 3600 });
+  const up = await call('/api/posts/engagement', { ids: [x.id, yt.id, 'not-a-post'] });
+  assert.deepEqual(up.j.results.map((r) => [r.status, r.live || false]), [['updated', false], ['updated', true], ['gone', false]]);
+  const { likes, comments: nc, shares, views, engagement } = up.j.results[1].mention.metrics;
+  assert.deepEqual([likes, nc, views, engagement], [310, 3, 9100, 310 + 3 + shares], 'live figures, engagement added up the same way');
+  await app.sync.run();
+  assert.equal((await get('/api/mentions?range=7d&size=500')).j.mentions.find((m) => m.id === yt.id).metrics.views, 9100, 'the sync does not turn a newer live figure back');
+  assert.equal(up.j.results[0].before.engagement, x.metrics.engagement);
+  assert.equal(up.j.results[0].mention.metrics.engagement, 4321);
+  assert.equal((await get(`/api/mentions?range=7d&size=500`)).j.mentions.find((m) => m.id === x.id).metrics.engagement, 4321, 'the list shows the new figure');
+  const act = (await get(`/api/posts/${x.id}/activity`)).j;
+  assert.equal(act.asOf, raw.updated_ts_l * 1000);
+  assert.deepEqual(act.stats.map((s) => s.metrics.engagement), [x.metrics.engagement, 4321], 'first figures, then the new ones');
+  // Comments: read once, counted once, and text stays text.
+  const plan = (await call('/api/posts/plan', { ids: [x.id, yt.id] })).j;
+  assert.deepEqual([plan.posts, plan.live, plan.maxCostUsd], [2, 1, 0]);
+  const c1 = (await call('/api/posts/comments', { ids: [yt.id, x.id, yt2.id] })).j.results;
+  assert.deepEqual(c1.map((r) => [r.status, r.total, r.added, r.reason]), [['ok', 3, 3, null], ['ok', 0, 0, 'no-source'], ['ok', 0, 0, null]]);
+  assert.match(c1[2].note, /switched off/);
+  assert.equal((await call('/api/posts/comments', { ids: [yt.id] })).j.results[0].added, 0, 'the same comments are not counted again');
+  const ca = (await get(`/api/posts/${yt.id}/activity`)).j.comments;
+  assert.equal(ca.items.length, 3);
+  assert.ok(ca.items.every((c) => c.source === 'live' && typeof c.text === 'string'));
+  // Follow: social posts only; the first update is made at once, the next is due a day after the start.
+  const news = of(3)[0];
+  const f = (await call('/api/posts/follow', { ids: [x.id, news.id] })).j;
+  assert.deepEqual([f.followed, f.notSocial, f.already], [[x.id], 1, 0]);
+  await app.engage.done();
+  const row = (await get('/api/mentions?range=7d&size=500')).j.mentions.find((m) => m.id === x.id);
+  assert.deepEqual([row.follow.status, row.follow.updates, row.follow.day], ['active', 1, 0]);
+  assert.equal(Date.parse(row.follow.nextAt) - Date.parse(row.follow.startedAt), 864e5);
+  assert.equal((await call('/api/posts/follow', { ids: [x.id] })).j.already, 1);
+  assert.equal((await call('/api/posts/unfollow', { ids: [x.id] })).j.stopped, 1);
+  // Limits and writes.
+  assert.equal((await call('/api/posts/engagement', { ids: Array.from({ length: 11 }, (_, i) => `x${i}`) })).s, 400);
+  assert.equal((await call('/api/posts/budget', { capUsd: -1 })).s, 400);
+  assert.equal((await call('/api/posts/budget', { capUsd: null })).s, 400);
+  assert.equal((await call('/api/posts/budget', { capUsd: 3 })).j.capUsd, 3);
+  assert.equal((await post('/api/posts/follow', { ids: [x.id] }, { Origin: 'https://evil.example' })).status, 403);
+  // Exclude every account behind a selection, and undo exactly that.
+  const before = (await get('/api/mentions?range=7d&size=10')).j.total, kept = (await get('/api/excluded')).j.excluded.length;
+  const ex = await call('/api/excluded/bulk', { ids: [of(6)[0].id, of(6)[1].id, of(11)[0].id], reason: 'test' });
+  assert.deepEqual([ex.s, ex.j.keys.length], [201, 2], 'two posts of one account are one exclusion');
+  assert.ok((await get('/api/mentions?range=7d&size=10')).j.total < before);
+  assert.equal((await call('/api/excluded/bulk', { ids: [of(6)[0].id] })).s, 404);
+  assert.equal((await call('/api/excluded/remove', { keys: ex.j.keys })).j.removed, 2);
+  assert.equal((await get('/api/excluded')).j.excluded.length, kept);
+  assert.equal((await get('/api/mentions?range=7d&size=10')).j.total, before);
 });
 
 test('secrets never appear in any response or log line', async () => {

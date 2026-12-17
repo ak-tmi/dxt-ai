@@ -100,6 +100,12 @@ async function main() {
   const pick = Number.parseInt(await ask('   Choose 1-3', {}), 10);
   const model = MODELS[pick - 1]?.id || config.model;
 
+  console.log('\n' + bold('3. Live figures and comments (optional)') + dim('  (Update engagements, Retrieve comments and Follow post in My Data; press Enter to skip)'));
+  console.log(dim('   OrbitalHQ uses the same names, so its values work here too (Render > orbitalhq > Environment).'));
+  next.YOUTUBE_API_KEY = (await ask('   YOUTUBE_API_KEY (YouTube, free daily quota)', { hidden: true, current: !!saved.YOUTUBE_API_KEY })) || saved.YOUTUBE_API_KEY;
+  next.TIKHUB_API_KEY = (await ask('   TIKHUB_API_KEY (TikTok and Instagram, about $0.002 a request)', { hidden: true, current: !!saved.TIKHUB_API_KEY })) || saved.TIKHUB_API_KEY;
+  next.APIFY_API_KEY = (await ask('   APIFY_API_KEY (Facebook, about $0.005 a post and $0.0025 a comment)', { hidden: true, current: !!saved.APIFY_API_KEY })) || saved.APIFY_API_KEY;
+
   const ok = await report(next, { ...config, model });
   const values = Object.fromEntries(Object.entries(next).filter(([, v]) => v));
   if (!ok) {
@@ -133,6 +139,8 @@ async function report(creds, config) {
       else { console.log(red(`key rejected${k.status ? ` (${k.status})` : ''}`)); ok = false; }
     } catch { console.log(red('unreachable')); ok = false; }
   }
+  // Presence only: checking these would use up quota or credit.
+  console.log(dim(`   Live figures and comments: ${[['YouTube', 'YOUTUBE_API_KEY'], ['TikTok and Instagram', 'TIKHUB_API_KEY'], ['Facebook', 'APIFY_API_KEY']].map(([n, k]) => `${n} ${creds[k] ? 'key set' : 'no key'}`).join(', ')} (optional)`));
   return ok;
 }
 

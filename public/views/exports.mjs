@@ -76,7 +76,7 @@ export function Exports() {
       </div>
       <a href=${href} download onClick=${() => setTimeout(hist.reload, 1500)} style="height: 42px; padding: 0 22px; border-radius: 999px; border: 0; background: var(--cta); color: var(--on-cta); font-size: 13px; font-weight: 700; display: inline-flex; align-items: center; gap: 8px">${DL}Start export</a>
     </div>
-    <p style="margin: 0; font-size: 12px; color: var(--label)">Excluded accounts and deleted posts are left out. Cells that start with = + - or @ get a leading apostrophe so spreadsheets don't run them as formulas.</p>
+    <p style="margin: 0; font-size: 12px; color: var(--label)">Excluded accounts and posts marked as noise are left out. Cells that start with = + - or @ get a leading apostrophe so spreadsheets don't run them as formulas.</p>
   </section>` : null}
 
   <div style="display: flex; flex-wrap: wrap; gap: 14px; align-items: flex-start">

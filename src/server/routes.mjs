@@ -41,7 +41,7 @@ const v = {
   },
 };
 
-export function createApi({ config, dxt, ai, store, cache, sync, log, hooks, gate, tagger, video, videoNews, lemon8, accounts, sessions, shared }) {
+export function createApi({ config, dxt, ai, store, cache, sync, log, hooks, gate, tagger, video, videoNews, lemon8, engage, accounts, sessions, shared }) {
   const r = createRouter();
   // Campaigns come from DXT360. One removed in this app (to return its quota) is hidden everywhere and no longer
   // collected; DXT360 itself is not changed, and it can be restored.
@@ -317,9 +317,42 @@ export function createApi({ config, dxt, ai, store, cache, sync, log, hooks, gat
     const sentiment = { positive: 0, neutral: 0, negative: 0, unscored: 0 };
     for (const m of items) sentiment[m.sentiment in sentiment ? m.sentiment : 'unscored']++;
     sendJson(res, 200, {
-      mentions: items.slice((page - 1) * size, page * size), total: items.length, page, pages, size,
+      mentions: items.slice((page - 1) * size, page * size).map(withFollow), total: items.length, page, pages, size,
       channelCounts: counts, sentimentCounts: sentiment, campaigns: ds.campaigns, meta: meta(ds, items.length),
     });
+  });
+
+  // A followed post carries its follow, so lists can show a badge (the stored record itself is not changed).
+  const withFollow = (m) => { const f = engage?.followOf(m.id); return f ? { ...m, follow: f } : m; };
+
+  // ---- update engagement, retrieve comments, follow (My Data, one post or a selection). The page sends a
+  // selection in small batches, so each answer comes back quickly and progress can be shown.
+  const BATCH = 10;
+  const needEngage = () => { if (!engage) throw new HttpError(503, 'Post updates are not available'); };
+  const slim = (x) => (x.mention ? { ...x, mention: withFollow({ ...x.mention, textLen: x.mention.text.length, text: x.mention.text.slice(0, 600) }) } : x);
+  r.get('/api/posts/status', async (req, res) => { needEngage(); sendJson(res, 200, engage.status()); });
+  r.get('/api/posts/:id/activity', async (req, res, { params }) => { needEngage(); sendJson(res, 200, engage.activity(mentionFor(params.id))); });
+  r.post('/api/posts/engagement', async (req, res) => { needEngage(); sendJson(res, 200, { results: (await engage.refresh(v.idList((await readJson(req)).ids, BATCH))).map(slim) }); });
+  r.post('/api/posts/comments', async (req, res) => {
+    needEngage();
+    const ids = v.idList((await readJson(req)).ids, BATCH), results = [];
+    for (const id of ids) results.push(await engage.retrieve(id));
+    sendJson(res, 200, { results });
+  });
+  // What a comment lookup over a selection would read and cost at most; nothing is looked up.
+  r.post('/api/posts/plan', async (req, res) => { needEngage(); sendJson(res, 200, engage.plan(v.idList((await readJson(req)).ids, 1000))); });
+  r.post('/api/posts/follow', async (req, res) => { needEngage(); const out = await engage.follow(v.idList((await readJson(req)).ids, BATCH)); sendJson(res, 200, { ...out, results: out.results.map(slim) }); });
+  r.post('/api/posts/unfollow', async (req, res) => { needEngage(); sendJson(res, 200, { stopped: engage.unfollow(v.idList((await readJson(req)).ids, 1000)) }); });
+  r.post('/api/posts/budget', async (req, res) => {
+    needEngage();
+    const b = await readJson(req);
+    if (b.restart === true) engage.restartSpend();
+    if (b.capUsd !== undefined) {
+      const cap = Number(b.capUsd);
+      if (b.capUsd === null || b.capUsd === '' || !Number.isFinite(cap) || cap < 0 || cap > 10000) throw new HttpError(400, 'Set a spend cap between $0 and $10,000');
+      engage.setCap(Math.round(cap * 100) / 100);
+    }
+    sendJson(res, 200, engage.status());
   });
 
   // One whole post (full text) for the detail panel; list pages only carry a preview.
@@ -358,6 +391,7 @@ export function createApi({ config, dxt, ai, store, cache, sync, log, hooks, gat
   });
 
   // ---- excluded accounts
+  const flaggedOf = (m) => ({ id: m.id, title: m.title || m.text.slice(0, 160), publishedAt: m.publishedAt, campaignIds: m.campaignIds, avatar: m.avatar || null, lang: m.lang || null, channelId: m.channelId });
   r.get('/api/excluded', async (req, res) => sendJson(res, 200, { excluded: store.listExcluded() }));
   r.post('/api/excluded', async (req, res) => {
     const b = await readJson(req);
@@ -365,9 +399,25 @@ export function createApi({ config, dxt, ai, store, cache, sync, log, hooks, gat
     const author = v.text(b.author, 200, 'Account');
     if (!channelId || !author) throw new HttpError(400, 'Channel and account are required');
     const m = typeof b.mentionId === 'string' && b.mentionId.length <= 128 ? store.getMention(b.mentionId) : null;
-    const flagged = m ? { id: m.id, title: m.title || m.text.slice(0, 160), publishedAt: m.publishedAt, campaignIds: m.campaignIds, avatar: m.avatar || null, lang: m.lang || null, channelId: m.channelId } : null;
-    const key = store.addExcluded({ channelId, author, handle: v.text(b.handle, 200, 'Handle') || null, reason: v.text(b.reason, 300, 'Reason') || null, flaggedMention: flagged });
+    const key = store.addExcluded({ channelId, author, handle: v.text(b.handle, 200, 'Handle') || null, reason: v.text(b.reason, 300, 'Reason') || null, flaggedMention: m ? flaggedOf(m) : null });
     sendJson(res, 201, { key });
+  });
+  // Every account behind a selection of posts. Accounts already excluded are left as they are, so undo is exact.
+  r.post('/api/excluded/bulk', async (req, res) => {
+    const b = await readJson(req);
+    const reason = v.text(b.reason, 300, 'Reason') || null, had = store.excludedKeys(), added = new Map();
+    for (const id of v.idList(b.ids, 1000)) {
+      const m = store.getMention(id), key = m && store.accountKey(m.channelId, m.author);
+      if (!m || had.has(key) || added.has(key)) continue;
+      added.set(key, m.author);
+      store.addExcluded({ channelId: m.channelId, author: m.author, handle: m.handle, reason, flaggedMention: flaggedOf(m) });
+    }
+    if (!added.size) throw new HttpError(404, 'Those accounts are excluded already, or their posts are no longer loaded');
+    sendJson(res, 201, { keys: [...added.keys()], accounts: [...added.values()] });
+  });
+  r.post('/api/excluded/remove', async (req, res) => {
+    const keys = v.idList((await readJson(req)).keys, 1000);
+    sendJson(res, 200, { removed: keys.filter((k) => store.removeExcluded(k)).length });
   });
   r.delete('/api/excluded/:key', async (req, res, { params }) => {
     if (!/^\d{1,2}:.{1,200}$/.test(params.key)) throw new HttpError(400, 'Bad key');
@@ -378,7 +428,7 @@ export function createApi({ config, dxt, ai, store, cache, sync, log, hooks, gat
   r.get('/api/deleted', async (req, res) => sendJson(res, 200, { deleted: store.listDeleted(), retentionDays: config.retentionDays }));
   r.post('/api/deleted', async (req, res) => {
     const b = await readJson(req);
-    const ids = v.idList(b.ids);
+    const ids = v.idList(b.ids, 1000);
     const reason = v.text(b.reason, 300, 'Reason') || null;
     const before = await quota();
     const missing = [];
@@ -388,8 +438,8 @@ export function createApi({ config, dxt, ai, store, cache, sync, log, hooks, gat
     // Deleting returns message quota at once (restoring a post uses it again).
     sendJson(res, 201, { deleted: ids.length - missing.length, missing, returned: Math.max(0, before.messages.used - after.messages.used), quota: after });
   });
-  r.post('/api/deleted/restore', async (req, res) => { const restored = store.restoreDeleted(v.idList((await readJson(req)).ids)); sendJson(res, 200, { restored, quota: await quota() }); });
-  r.post('/api/deleted/purge', async (req, res) => sendJson(res, 200, { purged: store.purgeDeleted(v.idList((await readJson(req)).ids)) }));
+  r.post('/api/deleted/restore', async (req, res) => { const restored = store.restoreDeleted(v.idList((await readJson(req)).ids, 1000)); sendJson(res, 200, { restored, quota: await quota() }); });
+  r.post('/api/deleted/purge', async (req, res) => sendJson(res, 200, { purged: store.purgeDeleted(v.idList((await readJson(req)).ids, 1000)) }));
 
   // ---- exports (CSV, streamed)
   r.get('/api/exports', async (req, res) => sendJson(res, 200, { exports: store.listExports() }));
