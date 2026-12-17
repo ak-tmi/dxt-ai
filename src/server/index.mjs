@@ -13,11 +13,13 @@ import { createApi } from './routes.mjs';
 import { createSync } from './sync.mjs';
 import { createWebhooks } from './webhooks.mjs';
 import { createTagger } from './tagger.mjs';
+import { createChecks } from './checks.mjs';
 import { createVideo } from './video.mjs';
 import { createVideoNews } from './videonews.mjs';
 import { createLemon8 } from './lemon8.mjs';
 import { createCommentLookup } from './comments.mjs';
 import { createEngage } from './engage.mjs';
+import { createDecks } from './deck/index.mjs';
 import { createAccounts } from './accounts.mjs';
 import { createSessions } from './session.mjs';
 import { HttpError, sendJson, securityHeaders, cspHeader, createRateLimiter, sameOrigin, safeEqual, parseCookies } from './http.mjs';
@@ -61,19 +63,22 @@ export async function createServer({ env = process.env, secrets: injected, store
   // Video analysis (on demand), automatic summaries of listed news programmes, and the Lemon8 reader. They ask the
   // API for the campaign list through `shared`, which it fills in below.
   const shared = { campaigns: async () => [] };
+  // Reads posts against the user's own prompts: noise, sentiment and own tags.
+  const checks = createChecks({ store, ai, config, log, tagger, visible: shown, campaigns: () => shared.campaigns() });
   const LANGS = { EN: 'English', ID: 'Bahasa Indonesia', MY: 'Bahasa Melayu', TH: 'Thai' };
   const video = createVideo({ store, ai, config, log });
   const videoNews = createVideoNews({ store, video, ai, config, log, visible: shown, campaigns: () => shared.campaigns(), langName: (l) => LANGS[l] || 'English' });
   const sessions = createSessions({ store, config, env });
   const accounts = createAccounts({ store, ai, config, log, tagger, brands: () => shared.campaigns() });
   const lemon8 = createLemon8({ store, config, log, campaigns: () => shared.campaigns(), classify: (posts) => tagger.sentiment(posts),
-    onNew: (ms) => { tagger.kick(); return hooks.onNewMentions(ms, notExcluded); } });
-  const sync = createSync({ dxt, store, log, onNew: (ms) => { tagger.kick(); videoNews.kick(); return hooks.onNewMentions(ms, notExcluded); }, isPaused: () => gate.full(),
+    onNew: (ms) => { tagger.kick(); checks.kick(); return hooks.onNewMentions(ms, notExcluded); } });
+  const sync = createSync({ dxt, store, log, onNew: (ms) => { tagger.kick(); checks.kick(); videoNews.kick(); return hooks.onNewMentions(ms, notExcluded); }, isPaused: () => gate.full(),
     getCampaignIds: async () => { const gone = removedCampaigns(); return (await cache.wrap('campaigns', () => dxt.campaigns(), 10 * 60_000)).map((c) => c.id).filter((id) => !gone.has(id)); },
     pageDelayMs: Number(env.SYNC_PAGE_DELAY_MS ?? 250) });
   // Engagement updates, comments and followed posts.
-  const engage = createEngage({ store, dxt, lemon8, config, log, visible: shown, lookup: createCommentLookup({ secrets, config }), syncNow: () => sync.run(), tickMs: Number(env.FOLLOW_TICK_MS) || undefined });
-  const api = createApi({ config, dxt, ai, store, cache, sync, log, hooks, gate, tagger, video, videoNews, lemon8, engage, accounts, sessions, shared });
+  const engage = createEngage({ store, dxt, lemon8, config, log, visible: shown, lookup: createCommentLookup({ secrets, config }), syncNow: () => sync.run(), isFull: () => gate.full(), tickMs: Number(env.FOLLOW_TICK_MS) || undefined });
+  const decks = createDecks({ store, ai, config, log });
+  const api = createApi({ checks, decks, config, dxt, ai, store, cache, sync, log, hooks, gate, tagger, video, videoNews, lemon8, engage, accounts, sessions, shared });
   lemon8.schedule();
   engage.schedule();
 
@@ -82,7 +87,7 @@ export async function createServer({ env = process.env, secrets: injected, store
   const hashes = [...indexHtml.matchAll(/<script type="importmap">([\s\S]*?)<\/script>/g)].map((m) => crypto.createHash('sha256').update(m[1]).digest('base64'));
   const csp = cspHeader({ scriptHashes: hashes });
 
-  const general = createRateLimiter({ windowMs: 60_000, max: 600 });
+  const general = createRateLimiter({ windowMs: 60_000, max: Math.min(3000, Math.max(60, Number(env.REQUEST_RATE_PER_MIN) || 600)) });
   const aiLimit = createRateLimiter({ windowMs: 60_000, max: Math.min(200, Math.max(1, Number(env.AI_RATE_PER_MIN) || 20)) });
   const avatarLimit = createRateLimiter({ windowMs: 60_000, max: 3000 });
   const port = config.port;
@@ -166,7 +171,7 @@ export async function createServer({ env = process.env, secrets: injected, store
       await m.route.handler(req, res, { params: m.params, query: Object.fromEntries(url.searchParams), sources });
     } catch (e) {
       const status = e instanceof HttpError || (e.status >= 400 && e.status < 600) ? e.status : 500;
-      if (status >= 500) log.error(`${req.method} ${req.url?.split('?')[0]} -> ${status}: ${e.message}`);
+      if (status >= 500) log.error(`${req.method} ${req.url?.split('?')[0]} -> ${status}: ${e.message}${e.detail ? ` (${e.detail})` : ''}`);
       if (!res.headersSent) sendJson(res, status, { error: status === 500 ? 'Something went wrong on the server' : e.message });
       else res.end();
     } finally {
@@ -176,7 +181,7 @@ export async function createServer({ env = process.env, secrets: injected, store
   server.requestTimeout = 180_000;
   server.headersTimeout = 20_000;
 
-  return { server, config, sources, store, sync, hooks, tagger, video, videoNews, lemon8, engage, accounts, sessions, close: () => new Promise((r) => { lemon8.stop(); engage.stop(); server.close(() => { store.close(); r(); }); }) };
+  return { server, config, sources, store, sync, hooks, tagger, checks, video, videoNews, lemon8, engage, accounts, sessions, close: () => new Promise((r) => { lemon8.stop(); engage.stop(); server.close(() => { store.close(); r(); }); }) };
 }
 
 const isMain = process.argv[1] && path.resolve(process.argv[1]) === path.resolve(new URL(import.meta.url).pathname);

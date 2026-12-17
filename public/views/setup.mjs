@@ -1,10 +1,13 @@
-// Setup: one box per setup function (connections, campaigns, quota, AI tagging, video news, Lemon8, API keys,
-// webhooks, AI, local data). A box shows its current state and opens that function on its own.
+// Setup: connection, campaigns, plan and quota, and the AI that reads posts (tagging, noise, sentiment). A box shows
+// its current state and opens that function on its own. Settings that belong to one page are reached from that page
+// (report templates from Reports, programmes from Video news, live lookup from My Data); their addresses still open here.
 // Secrets are entered in the terminal (npm run setup), never in the browser.
-import { html, useApp, useData, fmtN, api, useState, useEffect } from '../lib.mjs';
+import { html, useApp, useData, fmtN, fmtCredits, creditsNumber, api, useState, useEffect } from '../lib.mjs';
 import { CampTag } from '../components.mjs';
 import { LookupSettings } from './postactions.mjs';
-import { ApiKeys, Webhooks, Quota, Tagging, VideoProgrammes, Lemon8Source, useQuota, quotaChanged } from './integrations.mjs';
+import { ReportTemplates } from './templates.mjs';
+import { Check } from './checks.mjs';
+import { ApiKeys, Mcp, Webhooks, Quota, Tagging, VideoProgrammes, Lemon8Source, useQuota, quotaChanged } from './integrations.mjs';
 
 const H2 = 'margin: 0; font-family: var(--font-d); font-weight: 700; font-size: 19px; letter-spacing: -0.02em';
 const SUB = 'margin: 4px 0 0; font-size: 13px; color: var(--muted)';
@@ -27,13 +30,13 @@ export function Setup() {
   };
   const [saving, setSaving] = useState(false);
   // Which box is open: kept in the address (/setup#tagging), so links from other pages and the Back button work.
-  const fromHash = () => { const h = location.hash.slice(1); return h === 'brand' ? 'campaigns' : h || null; };
+  const fromHash = () => { const h = location.hash.slice(1); return { brand: 'campaigns', 'report-brand': 'report-template' }[h] || h || null; };
   const [open, setOpen] = useState(fromHash);
   useEffect(() => { const on = () => setOpen(fromHash()); addEventListener('popstate', on); addEventListener('hashchange', on); return () => { removeEventListener('popstate', on); removeEventListener('hashchange', on); }; }, []);
   const go = (id) => { history.pushState(null, '', id ? `/setup#${id}` : '/setup'); setOpen(id); scrollTo(0, 0); };
   // The state line on each box (read again whenever the boxes come back into view).
-  const q = useQuota(), tg = useData('/api/tagging'), vn = useData('/api/video-news/programmes'), l8 = useData('/api/lemon8'), lk = useData('/api/posts/status'), keys = useData('/api/keys'), hooks = useData('/api/webhooks');
-  useEffect(() => { if (open === null) { tg.reload(); vn.reload(); l8.reload(); lk.reload(); keys.reload(); hooks.reload(); q.reload(); } }, [open]);
+  const q = useQuota(), tg = useData('/api/tagging'), ns = useData('/api/checks/noise'), sn = useData('/api/checks/sentiment'), tags = useData('/api/checks/tags'), wh = useData('/api/webhooks'), ky = useData('/api/keys');
+  useEffect(() => { if (open === null) { tg.reload(); ns.reload(); sn.reload(); tags.reload(); q.reload(); wh.reload(); ky.reload(); } }, [open]);
   if (!status) return null;
   // Brand roles: one own brand (more allowed for sub-brands), any number of competitors, the rest are topics.
   const setRole = async (id, role) => {
@@ -86,12 +89,6 @@ export function Setup() {
     ${removedCampaigns.length ? html`<div style="display: flex; flex-direction: column; gap: 6px"><div style="font-size: 12px; font-weight: 700; color: var(--label)">Removed campaigns (not collected, quota returned)</div>
       ${removedCampaigns.map((c) => html`<div style="display: flex; align-items: center; gap: 10px; font-size: 13px"><span style="font-weight: 600">${c.name}</span><span style="color: var(--label); font-size: 12px">${c.id}</span><button type="button" class="btn btn-sm" style="margin-left: auto" onClick=${() => restoreCampaign(c)}>Restore</button></div>`)}</div>` : null}
   </section>`;
-  const aiBox = html`<section id="ai" class="glass" aria-labelledby="a-h" style="border-radius: 22px; padding: 20px; display: flex; flex-direction: column; gap: 12px">
-      <div><h2 id="a-h" style=${H2}>AI</h2><p style=${SUB}>Summaries, the agent, reports and the dashboard builder.</p></div>
-      <dl style="margin: 0; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px">
-        ${fact('Language', 'Follows the interface (EN / ID / MY / TH)')}${fact('Reads per question', 'Stats for the whole period plus up to 60 mentions')}
-      </dl>
-  </section>`;
   const dataBox = html`<section id="data" class="glass" aria-labelledby="d-h" style="border-radius: 22px; padding: 20px; display: flex; flex-direction: column; gap: 12px">
       <div><h2 id="d-h" style=${H2}>Data on this computer</h2><p style=${SUB}>The app keeps a local copy of your mentions so pages load fast.</p></div>
       <dl style="margin: 0; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px">
@@ -101,25 +98,30 @@ export function Setup() {
       </dl>
   </section>`;
 
-  const own = campaigns.filter((c) => c.role === 'own').length, comp = campaigns.filter((c) => c.role === 'competitor').length;
+  const owned = campaigns.filter((c) => c.role === 'own').length, comp = campaigns.filter((c) => c.role === 'competitor').length;
   const connected = [status.dxt360.configured, status.openrouter.configured].filter(Boolean).length;
-  const usd = (n) => `$${Number(n || 0).toFixed(2)}`;
+  const rules = (ns.data?.items || []).filter((x) => x.on !== false).length, own = (n, one) => `${fmtN(n)} ${one}${n === 1 ? '' : 's'} of your own`, chosen = sn.data?.items.find((x) => x.id === sn.data.active);
   const icon = (d) => html`<svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">${d}</svg>`;
+  const hooks = wh.data?.webhooks.length || 0, last = wh.data?.deliveries[0], keys = ky.data?.keys.length || 0;
   // id, title, what it is for, current state (one line), tone of the state, icon, the block it opens
   const BOXES = [
     ['connections', t.connection, 'The data service, the AI service and the account name', `${connected} of 2 connected${status.account?.name ? ` · ${status.account.name}` : ''}`, connected === 2 ? 'ok' : 'warn', icon(html`<path d="M9 7H7a5 5 0 0 0 0 10h2M15 7h2a5 5 0 0 1 0 10h-2M8 12h8"/>`), connections],
-    ['campaigns', t.campaigns, 'Your brand, competitors and topics; remove or restore a campaign', `${fmtN(campaigns.length)} campaigns · ${own} own brand, ${comp} ${comp === 1 ? 'competitor' : 'competitors'}`, own ? 'ok' : 'warn', icon(html`<path d="M4 20V10M10 20V4M16 20v-7M22 20H2"/>`), campaignsBox],
+    ['campaigns', t.campaigns, 'Your brand, competitors and topics; remove or restore a campaign', `${fmtN(campaigns.length)} campaigns · ${owned} own brand, ${comp} ${comp === 1 ? 'competitor' : 'competitors'}`, owned ? 'ok' : 'warn', icon(html`<path d="M4 20V10M10 20V4M16 20v-7M22 20H2"/>`), campaignsBox],
     ['quota', 'Plan and quota', 'Messages held and campaigns against your plan', q.data ? `${q.data.messages.percent}% of messages · ${q.data.campaigns.used} of ${q.data.campaigns.limit} campaigns` : '…', q.data?.messages?.full ? 'warn' : 'ok', icon(html`<circle cx="12" cy="12" r="9"/><path d="M12 3v9l6 4"/>`), html`<${Quota} />`],
-    ['tagging', 'AI tagging', 'Named entities in posts and objects in pictures', tg.data?.entities ? `${tg.data.enabled ? 'On' : 'Off'} · ${usd(tg.data.spentUsd)} of ${usd(tg.data.capUsd)} spent` : '…', tg.data?.enabled ? 'ok' : 'off', icon(html`<path d="M3 12l9-9h8v8l-9 9z"/><circle cx="16" cy="8" r="1.5"/>`), html`<${Tagging} />`],
-    ['video-news', 'Video news programmes', 'YouTube news programmes to follow and summarise', vn.data ? `${fmtN(vn.data.programmes.length)} ${vn.data.programmes.length === 1 ? 'programme' : 'programmes'} · automatic ${vn.data.auto.enabled ? 'on' : 'off'}` : '…', vn.data?.programmes?.length ? 'ok' : 'off', icon(html`<rect x="3" y="5" width="18" height="14" rx="3"/><path d="M10 9.5v5l4.5-2.5z"/>`), html`<${VideoProgrammes} />`],
-    ['lemon8', 'Lemon8 source', 'Collect Lemon8 posts by keyword into your campaigns', l8.data?.available ? `${l8.data.enabled ? 'On' : 'Off'} · ${fmtN(l8.data.stored || 0)} ${l8.data.stored === 1 ? 'post' : 'posts'} held` : '…', l8.data?.enabled ? 'ok' : 'off', icon(html`<circle cx="12" cy="12" r="9"/><path d="M12 3c3 3 3 15 0 18M12 3c-3 3-3 15 0 18M3 12h18"/>`), html`<${Lemon8Source} />`],
-    ['lookup', 'Live lookup and follows', 'Live figures and comments for posts, and the posts you follow', lk.data ? `${lk.data.platforms.filter((p) => p.ready).length} of ${lk.data.platforms.length} platforms · ${fmtN(lk.data.follows.filter((x) => x.status === 'active').length)} followed` : '…', lk.data?.platforms.some((p) => p.ready) ? 'ok' : 'off', icon(html`<path d="M21 12a8 8 0 0 1-8 8H4l2.2-2.9A8 8 0 1 1 21 12z"/><path d="M9 12h.01M13 12h.01M17 12h.01"/>`), html`<${LookupSettings} />`],
-    ['api', 'API and AI connector', 'Keys for the public API and for AI tools', keys.data ? `${fmtN(keys.data.keys.length)} ${keys.data.keys.length === 1 ? 'key' : 'keys'}` : '…', keys.data?.keys?.length ? 'ok' : 'off', icon(html`<circle cx="8" cy="15" r="4"/><path d="M11 12l9-9M16 7l3 3"/>`), html`<${ApiKeys} />`],
-    ['webhooks', 'Webhooks', 'Push new mentions and spikes to your own systems', hooks.data ? `${fmtN(hooks.data.webhooks.length)} ${hooks.data.webhooks.length === 1 ? 'webhook' : 'webhooks'}` : '…', hooks.data?.webhooks?.length ? 'ok' : 'off', icon(html`<path d="M4 12h10M10 6l6 6-6 6M20 5v14"/>`), html`<${Webhooks} />`],
-    ['ai', 'AI', 'How summaries, the agent and reports read your data', 'Language follows the interface', 'ok', icon(html`<path d="M12 3l1.9 5.1L19 10l-5.1 1.9L12 17l-1.9-5.1L5 10l5.1-1.9z"/><path d="M19 15v4M17 17h4"/>`), aiBox],
-    ['data', 'Data on this computer', 'The local copy of your mentions and how long it is kept', `${fmtN(st.stored || 0)} mentions stored`, 'ok', icon(html`<ellipse cx="12" cy="6" rx="8" ry="3"/><path d="M4 6v6c0 1.7 3.6 3 8 3s8-1.3 8-3V6M4 12v6c0 1.7 3.6 3 8 3s8-1.3 8-3v-6"/>`), dataBox],
+    ['tagging', 'AI tagging', 'Names, places and products in posts, objects in pictures, and tags of your own', tg.data?.entities ? `${tg.data.enabled ? 'On' : 'Off'} · ${creditsNumber(tg.data.spentUsd)} of ${fmtCredits(tg.data.capUsd)} used${tags.data?.items.length ? ` · ${own(tags.data.items.length, 'tag')}` : ''}` : '…', tg.data?.enabled ? 'ok' : 'off', icon(html`<path d="M3 12l9-9h8v8l-9 9z"/><circle cx="16" cy="8" r="1.5"/>`), html`<${Tagging} /><${Check} job="tags" />`],
+    ['noise', 'AI Noise', 'Rules for posts that should leave your data: other languages, prohibited themes, sellers, job ads, and your own', ns.data ? `${ns.data.enabled ? 'On' : 'Off'} · ${fmtN(rules)} ${rules === 1 ? 'rule' : 'rules'}` : '…', ns.data?.enabled ? 'ok' : 'off', icon(html`<circle cx="12" cy="12" r="9"/><path d="m5.7 5.7 12.6 12.6"/>`), html`<${Check} job="noise" />`],
+    ['sentiment', 'AI sentiment analysis', 'Use the default sentiment, or label posts by your own instructions', sn.data ? (chosen ? `Your prompt: ${chosen.name}` : 'Default') : '…', 'ok', icon(html`<circle cx="12" cy="12" r="9"/><path d="M8.5 14.5a4.5 4.5 0 0 0 7 0M9 9.5h.01M15 9.5h.01"/>`), html`<${Check} job="sentiment" />`],
+    ['webhooks', 'Webhooks', 'A signed message to your own address when mentions arrive, turn negative or spike', wh.data ? (hooks ? `${fmtN(hooks)} ${hooks === 1 ? 'webhook' : 'webhooks'}${last ? ` · last delivery ${last.error ? 'failed' : 'arrived'}` : ''}` : 'None yet') : '…', !hooks ? 'off' : last?.error ? 'warn' : 'ok', icon(html`<path d="M13 2 4 14h7l-1 8 9-12h-7z"/>`), html`<${Webhooks} />`],
+    ['mcp', 'MCP', 'Connect an AI tool to your campaign data and ask it questions there', ky.data ? (keys ? `${fmtN(keys)} ${keys === 1 ? 'key' : 'keys'}` : 'No key yet') : '…', keys ? 'ok' : 'off', icon(html`<path d="M9 2v6M15 2v6M6 8h12v3a6 6 0 0 1-12 0zM12 17v5"/>`), html`<${Mcp} />`],
+  ];
+  // Opened from the page they belong to, not listed here.
+  const ELSEWHERE = [
+    ['report-template', 'Report Template', '/reports', html`<${ReportTemplates} />`], ['video-news', 'Video news programmes', '/dashboards/video-news', html`<${VideoProgrammes} />`], ['lookup', 'Live lookup and follows', '/my-data', html`<${LookupSettings} />`],
+    ['lemon8', 'Lemon8 source', '/setup', html`<${Lemon8Source} />`], ['api', 'API', '/setup', html`<${ApiKeys} />`], ['data', 'Data on this computer', '/setup', dataBox],
   ];
   const TONE = { ok: 'var(--pos-text)', warn: 'var(--neg-text)', off: 'var(--label)' };
+  const other = ELSEWHERE.find((b) => b[0] === open);
+  if (other) return html`<nav aria-label="Breadcrumb"><a class="btn" href=${other[2]} style="display: inline-flex; align-items: center; gap: 6px">← ${{ '/reports': 'Reports', '/my-data': 'My Data', '/dashboards/video-news': 'Video news' }[other[2]] || 'All setup'}</a></nav>${other[3]}`;
   const cur = BOXES.find((b) => b[0] === open);
   if (cur) return html`
     <nav aria-label="Breadcrumb" style="display: flex; flex-wrap: wrap; align-items: center; gap: 10px">

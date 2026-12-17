@@ -203,6 +203,7 @@ export function createTagger({ store, ai, config, log, visible = (x) => x, now =
     // Other classification jobs (sorting accounts into person, media, organisation) share this budget.
     canSpend() { const s = settings(); return s.enabled && ai.configured() && spent() < s.capUsd; },
     charge,
+    budget: () => ({ capUsd: settings().capUsd, spentUsd: spent() }),
     async sentiment(posts) {
       const s = settings(), out = [];
       for (let i = 0; i < posts.length; i += NER_BATCH) {

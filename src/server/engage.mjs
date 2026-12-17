@@ -11,6 +11,7 @@
 // not made up: one update is done when it is back, and the next keeps to the original time of day.
 import { normalizeItem } from './normalize.mjs';
 import { estimate } from './comments.mjs';
+import { fmtCredits } from '../../public/credits.mjs';
 
 export const SOCIAL = [1, 2, 6, 7, 11, 12];
 export const FOLLOW_DAYS = 3;
@@ -18,7 +19,7 @@ export const MAX_FOLLOWS = 300;
 const DAY = 864e5, RETRY = 30 * 60_000, MAX_PAGES = 4;
 const tsOf = (m) => (m.publishedAt ? Math.floor(Date.parse(m.publishedAt) / 1000) : 0);
 
-export function createEngage({ store, dxt, lookup, lemon8, config, log, visible, syncNow = async () => {}, now = () => Date.now(), tickMs = 60_000 }) {
+export function createEngage({ store, dxt, lookup, lemon8, config, log, visible, syncNow = async () => {}, isFull = () => false, now = () => Date.now(), tickMs = 60_000 }) {
   let timer = null, ticking = null, stopped = false;
   const background = new Set();
   const spent = () => Number(store.kvGet('commentSpentUsd')) || 0;
@@ -87,7 +88,7 @@ export function createEngage({ store, dxt, lookup, lemon8, config, log, visible,
     return out;
   }
   async function refresh(ids) {
-    const list = visible(ids.map((id) => store.getMention(id)).filter(Boolean));
+    const all = visible(ids.map((id) => store.getMention(id)).filter(Boolean)), list = all.filter((m) => SOCIAL.includes(m.channelId)), other = new Set(all.filter((m) => !SOCIAL.includes(m.channelId)).map((m) => m.id));
     const live = await readLive(list);
     const out = await fromDxt(list.filter((m) => m.channelId !== 12));
     // DXT360 could not be read, but the platform could: its figures go in on their own.
@@ -100,7 +101,8 @@ export function createEngage({ store, dxt, lookup, lemon8, config, log, visible,
         out.set(m.id, fresh ? save(m, fresh, { __src: 'lemon8', id: m.id }) : { id: m.id, status: 'gone' });
       } catch (e) { out.set(m.id, { id: m.id, status: 'error', error: e.message }); }
     }
-    return ids.map((id) => out.get(id) || { id, status: 'gone' });
+    // News and other publishers have no likes or comments to read again.
+    return ids.map((id) => out.get(id) || { id, status: other.has(id) ? 'not-social' : 'gone' });
   }
 
   // ---- comments
@@ -115,14 +117,18 @@ export function createEngage({ store, dxt, lookup, lemon8, config, log, visible,
     const items = [...own, ...live].sort((a, b) => (b.publishedAt || '').localeCompare(a.publishedAt || ''));
     return { reported: m.metrics.comments, total: items.length, collected: own.length, live: live.length, items, run: store.commentRun(m.id), lookup: lookup.support(m) };
   }
+  // Platform comments of a post that count towards the data quota: not those DXT360 collected too, which count as posts.
+  const extraComments = (m) => comments(m).live;
   // Read the comments again. Returns how many are held now, how many are new, and why a live lookup was not made.
   async function retrieve(id) {
     const m = visible([store.getMention(id)].filter(Boolean))[0];
     if (!m) return { id, status: 'gone', total: 0, added: 0, note: null };
+    if (!SOCIAL.includes(m.channelId)) return { id, status: 'not-social', total: 0, added: 0, note: null };
     const before = store.commentRun(id), s = lookup.support(m);
     let note = null, reason = null, error = null;
     if (!s.ready) reason = s.supported ? 'no-key' : 'no-source';
-    else if (!affordable(estimate(m.channelId))) { reason = 'cap'; error = `The spend cap for live lookups ($${cap().toFixed(2)}) is reached.`; }
+    else if (isFull()) { reason = 'quota'; error = 'Your data quota is full, so no new comments were read. Mark posts as noise or remove a campaign to free space.'; }
+    else if (!affordable(estimate(m.channelId))) { reason = 'cap'; error = `The limit for live lookups (${fmtCredits(cap())}) is reached.`; }
     else {
       try {
         const r = await lookup.fetch(m);
@@ -224,6 +230,7 @@ export function createEngage({ store, dxt, lookup, lemon8, config, log, visible,
       return { platforms: lookup.platforms(), spentUsd: spent(), capUsd: cap(), days: FOLLOW_DAYS, maxFollows: MAX_FOLLOWS,
         follows: all.sort((a, b) => b.startedAt - a.startedAt).map((f) => { const m = store.getMention(f.id); return { id: f.id, author: m?.author || 'Unknown', channel: m?.channel || '', title: (m?.title || m?.text || '').slice(0, 140), url: m?.url || null, ...publicFollow(f) }; }) };
     },
+    extraComments,
     setCap(v) { store.kvSet('commentCapUsd', String(v)); },
     restartSpend() { store.kvSet('commentSpentUsd', '0'); },
     schedule() { indexLinks(); timer = setInterval(tick, tickMs); timer.unref?.(); setTimeout(tick, 5000).unref?.(); },

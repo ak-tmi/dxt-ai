@@ -141,6 +141,43 @@ export function startMock(port = 5361) {
         const t = (n) => (/news/i.test(n) ? 'media' : /page|community/i.test(n) ? 'org' : /tiktoker/i.test(n) ? 'robot' : 'person');
         return json(200, { model: b.model, choices: [{ message: { content: JSON.stringify({ results: rows.map((r) => ({ i: r.i, t: t(r.name) })) }) }, finish_reason: 'stop' }], usage: { prompt_tokens: 40 * rows.length, completion_tokens: 8 * rows.length, cost: 0.00001 * rows.length } });
       }
+      // Deck reports: themes, reading, second reading, competitor check, copy and review.
+      const deckRows = () => String(last).split('\n').filter((l) => l.startsWith('{"i":')).map((l) => JSON.parse(l));
+      const deckReply = (o) => json(200, { model: b.model, choices: [{ message: { content: JSON.stringify(o) }, finish_reason: 'stop' }], usage: { prompt_tokens: 1000, completion_tokens: 200, cost: 0.001 } });
+      if (sys.startsWith('A client asked for a change to one report')) return deckReply({ text: 'Shorten the headline of the period in short', fits: true });
+      // The report agent: what it does follows words in the request, so tests can drive every kind of change.
+      if (sys.startsWith('You edit a finished report written as text')) return deckReply({ reply: '[mock AI] Added a line.', body: '[mock AI] A first line.\n\n' + (/<report[^>]*>\n([\s\S]*?)\n<\/report>/.exec(last)?.[1] || '') });
+      if (sys.startsWith('You plan client reports')) {
+        const q = /<request>\n([\s\S]*?)\n<\/request>/.exec(last)?.[1] || '', was = /<plan>(.*)<\/plan>/.exec(last)?.[1];
+        if (/hello/i.test(q)) return deckReply({ reply: '[mock AI] What is the report for?', type: null });
+        const base = was ? JSON.parse(was) : { type: /competitor/i.test(q) ? 'competitive' : 'campaign', pages: ['summary', 'made-up', 'actions', 'about', { own: true, label: 'Content plan', ask: 'Ideas for next week' }], period: '7d', title: 'A sample plan', design: 'nope' };
+        return deckReply({ reply: '[mock AI] A plan.', ...base, ...(/month/i.test(q) ? { period: '30d' } : {}) });
+      }
+      if (sys.startsWith('You edit a finished client report')) {
+        const q = /<request>\n([\s\S]*?)\n<\/request>/.exec(last)?.[1] || '', ops = [], own = [...q.matchAll(/^\d+\. "([^"]+)": /gm)].map((m) => m[1]);
+        for (const label of own) ops.push({ op: 'add', label, headline: `[mock AI] ${label}`, points: [{ head: 'Monday', text: 'A sample point.' }] });
+        if (/remove/i.test(q)) ops.push({ op: 'remove', page: 'versus' });
+        if (/headline/i.test(q)) ops.push({ op: 'text', page: 'summary', field: 'headline', text: '[mock AI] A shorter headline' });
+        const tpl = /brand look template/i.test(q) && /"id":"(standard)"/.exec(last); if (tpl) ops.push({ op: 'template', id: tpl[1] });
+        if (/invent/i.test(q)) ops.push({ op: 'text', page: 'summary', field: 'headline', text: 'It had 987,654 mentions' });
+        const sold = /sold ([\d,]+)/.exec(q); if (sold) ops.push({ op: 'text', page: 'summary', field: 'worked', text: `The team sold ${sold[1]} cars` });
+        return deckReply({ reply: ops.length ? '[mock AI] Done.' : '[mock AI] Nothing to change.', ops });
+      }
+      if (sys.includes('You file social media posts')) return deckReply({ results: deckRows().map((r) => ({ i: r.i, t: r.i % 3, k: 0 })) });
+      if (sys.includes('You check whether posts belong')) return deckReply({ results: deckRows().map((r) => ({ i: r.i, a: 'y' })) });
+      if (sys.includes('You sort social media posts.')) return deckReply({ results: deckRows().map((r) => ({ i: r.i, a: 'b' })) });
+      if (sys.includes('You sort social media and news')) return deckReply({ themes: [{ name: '[mock AI] Launch', about: 'new models', terms: ['launch*'] }, { name: '[mock AI] Price', about: 'prices', terms: ['harga'] }], issues: [], noise: [] });
+      if (sys.includes('You study what a whole market')) return deckReply({ topics: ['Launch', 'Price', 'Service'].map((x) => ({ name: `[mock AI] ${x}`, about: x, terms: [x.toLowerCase()] })) });
+      if (sys.includes('under topics')) return deckReply({ results: deckRows().map((r) => ({ i: r.i, t: r.i % 4 })) });
+      if (sys.includes('You sort names')) return deckReply({ people: [{ name: 'Budi Santoso', role: 'Sample spokesperson', group: 'brand', speaksFor: null, names: ['Budi Santoso'] }, { name: 'Sari Dewi', role: 'Sample expert', group: 'expert', speaksFor: null, names: ['Sari Dewi'] }] });
+      if (sys.includes('fact checker')) return deckReply({ fixes: {}, notes: [] });
+      if (/You write|cover/.test(sys) && sys.includes('stay under it') || String(last).includes('"topContent"')) return deckReply({ cover: '[mock AI] A sample week', volume: { headline: '[mock AI] It had 987,654 mentions', note: 'Sample note.' } });
+      // Post checks (AI Noise, own sentiment prompts, own tags): decided by words in the post, so tests can follow them.
+      if (/^You (screen posts|label posts by|tag posts)/.test(sys)) {
+        const ask = b.messages.at(-1).content, rows = ask.split('<posts>')[1].split('</posts>')[0].trim().split('\n').map((l) => JSON.parse(l)), letter = (n) => ask.match(new RegExp(`^([A-P])\\. ${n}:`, 'm'))?.[1];
+        const a = sys.startsWith('You screen') ? (r) => (r.i % 5 === 0 ? letter('Job vacancies') || '-' : r.i % 5 === 1 ? letter('Non SEA languages') || '-' : '-') : sys.startsWith('You label') ? () => 'negative' : (r) => (r.i % 2 ? ['A', 'Z'] : []);
+        return deckReply({ results: rows.map((r) => ({ i: r.i, a: a(r) })) });
+      }
       if (sys.includes('label the sentiment')) {
         const posts = String(last).split('\n').filter((l) => l.startsWith('{"i":')).map((l) => JSON.parse(l));
         return json(200, { model: b.model, choices: [{ message: { content: JSON.stringify({ results: posts.map((p) => ({ i: p.i, s: 'Positive' })) }) }, finish_reason: 'stop' }], usage: { prompt_tokens: 50 * posts.length, completion_tokens: 10 * posts.length, cost: 0.00005 * posts.length } });

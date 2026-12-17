@@ -10,7 +10,7 @@ export function createOpenRouter({ baseUrl, apiKey, fetchImpl = globalThis.fetch
   const configured = () => Boolean(apiKey);
   let prices = null, pricesAt = 0;
 
-  async function request(body, signal, timeoutMs = TIMEOUT_MS) {
+  async function request(body, signal, timeoutMs = TIMEOUT_MS, full = 0) {
     if (!configured()) throw new AiError('The AI key is not set. Run `npm run setup`.', 503);
     const ctl = new AbortController();
     const t = setTimeout(() => ctl.abort(), timeoutMs);
@@ -45,6 +45,11 @@ export function createOpenRouter({ baseUrl, apiKey, fetchImpl = globalThis.fetch
       err.upstream = res.status; // lets callers tell a rejected input (400, 404, 422) from an outage or no credit
       // The provider's own reason, for the server log only (it can name the upstream provider).
       try { const j = await res.json(); err.detail = String(j?.error?.metadata?.raw || j?.error?.message || '').slice(0, 300); } catch { /* no body */ }
+      // Little credit left: the service refuses by the length a call reserves, not by what it uses; a refusal costs
+      // nothing. The call goes again with the length the account still covers, or with less when no figure is given, but
+      // never under 60 percent: a reply that is cut short would be paid for and thrown away.
+      const asked = full || body.max_tokens, named = Number(err.detail?.match(/can only afford (\d+)/)?.[1]);
+      if (res.status === 402 && asked && (named || /max_tokens/.test(err.detail || ''))) { const next = named ? Math.floor(named * 0.97) : body.max_tokens - Math.ceil(asked * 0.2); if (next < body.max_tokens && next >= asked * 0.58) return request({ ...body, max_tokens: next }, signal, timeoutMs, asked); }
       throw err;
     }
     return { res, done: () => clearTimeout(t) };
@@ -172,4 +177,5 @@ export const SYSTEM_PROMPT = [
   'Separate what the data shows from what commenters claim. Do not present a commenter\'s claim as fact.',
   'Write in the user\'s interface language when told which one. Keep answers short, use plain sentences and simple lists, no tables, no HTML.',
   'Write large numbers compactly (103,994,192 as 104M, 12,800 as 12.8k); keep counts of mentions exact.',
+  'The user reads and writes dates day first: 11-12-2026 is 11 December 2026.',
 ].join(' ');

@@ -5,6 +5,23 @@
 
 const ABBR = new Set(['dr', 'mr', 'mrs', 'ms', 'prof', 'no', 'rp', 'st', 'jl', 'jln', 'bpk', 'bp', 'ibu', 'vs', 'etc', 'eg', 'ie', 'inc', 'ltd', 'co', 'sdn', 'bhd', 'pt', 'tbk', 'kab', 'kec', 'dll', 'dsb', 'hlm', 'tel', 'tgl', 'ir', 'drs', 'h', 'hj']);
 
+// Dates are shown day first: 2026-12-11 becomes 11-12-2026. Data, addresses and the API keep the year-first form, so
+// a date inside a link or a file name, or one with a time glued to it (…T09:00Z), is left alone.
+export const dmy = (s) => String(s ?? '').replace(/(?<![\w/.=&?%-])(20\d\d)-(0[1-9]|1[0-2])-(0[1-9]|[12]\d|3[01])(?![\w/-]|\.\w)/g, '$3-$2-$1');
+
+// The words of an AI summary: dates day first, and numbers as 2.345 and 44,8% however the AI wrote them. Years, links,
+// quoted posts, and the number in a product or version name (FSD 14.2) are left alone.
+const dots = (n) => n.replace(/\B(?=(\d{3})+$)/g, '.');
+// 2026 is a year, unless it counts something ("of 2026 mentions"; but "December 2026 posts" is the month's).
+const MONTHS = /\b(in|since|jan\w*|feb\w*|mar\w*|apr\w*|may|mei|june?|juni|july?|juli|aug\w*|agu\w*|sep\w*|o[ck]t\w*|nov\w*|de[cs]\w*) $/i;
+const yearLike = (n, i, all) => /^(19|20)\d\d$/.test(n) && !(/^ (mentions|posts|articles|authors|comments)\b/.test(all.slice(i + 4, i + 16)) && !MONTHS.test(all.slice(Math.max(0, i - 14), i)));
+const numbers = (s) => s
+  .replace(/(?<![\d.,/#])(\d{1,3}(?:,\d{3})+)(?:\.(\d+))?(?![\d,]*\d)/g, (m, n, d) => n.replace(/,/g, '.') + (d ? `,${d}` : ''))
+  .replace(/(?<![\p{L}\p{N}.,:/#@_-])\d{4,9}(?!\p{L}|[\p{L}\p{N}.,:/_-]*\d)/gu, (n, i, all) => (yearLike(n, i, all) || (all[i - 1] === '+' && n.length > 6) ? n : dots(n)))
+  .replace(/(?<![\p{N}.,:/#])(\d+)\.(\d+)(?=\s?%|[kKMB]\b|\s(?:thousand|million|billion|trillion|juta|miliar|triliun|ribu|per ?cent|persen|percentage)\b)/gu, '$1,$2')
+  .replace(/(?<![\p{L}\p{N}.,:/#])(?<!\p{Lu}[\p{L}\p{N}-]* )(\d+)\.(\d{1,2})(?!\d|\.\d|\s?[ap]m\b)/gu, '$1,$2');
+export const summaryText = (s) => dmy(s).split(/(https?:\/\/\S+|“[^”]*”|"[^"\n]*"|\*\*"[^"]*"\*\*)/).map((x, i) => (i % 2 ? x : numbers(x))).join('');
+
 export function splitSentences(s) {
   const out = [];
   let start = 0;

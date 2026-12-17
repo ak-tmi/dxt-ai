@@ -1,6 +1,6 @@
-// Setup sections for the public API, the AI connector and webhooks. Keys and signing secrets are shown once,
+// Setup sections for the public API, MCP and webhooks. Keys and signing secrets are shown once,
 // when created; after that only a short prefix (keys) or nothing (secrets) is shown.
-import { html, useApp, useData, api, useState, useEffect, fmtN } from '../lib.mjs';
+import { html, fmtCredits, creditsNumber, toCredits, fromCredits, useApp, useData, api, useState, useEffect, fmtN } from '../lib.mjs';
 import { PostTime, LangTag } from '../components.mjs';
 
 const H2 = 'margin: 0; font-family: var(--font-d); font-weight: 700; font-size: 19px; letter-spacing: -0.02em';
@@ -29,14 +29,12 @@ function CampaignPick({ value, onChange }) {
   </div>`;
 }
 
-export function ApiKeys() {
+// Making and revoking API keys. The API and MCP use the same keys, so both pages show them.
+function Keys({ k, fresh, setFresh, example, after = null }) {
   const { notify, tz, campaigns } = useApp();
-  const k = useData('/api/keys');
   const [name, setName] = useState('');
   const [scope, setScope] = useState([]);
-  const [fresh, setFresh] = useState(null);
   const [busy, setBusy] = useState(false);
-  const base = location.origin;
   const fmt = (iso) => (iso ? new Intl.DateTimeFormat('en-GB', { timeZone: tz, day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }).format(new Date(iso)) : 'never');
   const create = async (e) => {
     e.preventDefault(); setBusy(true);
@@ -48,14 +46,12 @@ export function ApiKeys() {
     try { await api(`/api/keys/${encodeURIComponent(key.id)}`, { method: 'DELETE' }); notify({ msg: 'Key revoked.' }); k.reload(); } catch (err) { notify({ msg: err.message }); }
   };
   const keys = k.data?.keys || [];
-  const sample = fresh || 'dxt_YOUR_KEY';
-  return html`<section id="api" class="glass" aria-labelledby="api-h" style=${SECTION}>
-    <div><h2 id="api-h" style=${H2}>API and AI connector</h2><p style=${SUB}>Read your campaign data from your own systems, or let an AI tool answer questions about it directly. Both use an API key.</p></div>
-    ${fresh ? html`<${Once} label="API key" value=${fresh} note="Keep it like a password. Revoke it here if it leaks." onDone=${() => setFresh(null)} />` : null}
+  return html`
+    ${fresh ? html`<${Once} label="API key" value=${fresh} note="Keep it like a password. Revoke it here if it leaks." onDone=${() => setFresh(null)} />${after}` : null}
     <form onSubmit=${create} style="display: flex; flex-direction: column; gap: 10px">
       <div style="display: flex; flex-wrap: wrap; gap: 8px; align-items: flex-end">
         <label style="flex: 1 1 220px; display: flex; flex-direction: column; gap: 4px; font-size: 12px; color: var(--muted)">Key name
-          <input type="text" value=${name} maxlength="60" placeholder="e.g. BI dashboard" onInput=${(e) => setName(e.currentTarget.value)} style=${INPUT} /></label>
+          <input type="text" value=${name} maxlength="60" placeholder=${example} onInput=${(e) => setName(e.currentTarget.value)} style=${INPUT} /></label>
         <button class="btn btn-cta" disabled=${busy || !name.trim()}>Create key</button>
       </div>
       <div style="font-size: 12px; color: var(--muted)">Can read</div>
@@ -64,25 +60,58 @@ export function ApiKeys() {
     ${keys.length ? html`<div style="display: flex; flex-direction: column">${keys.map((x) => html`<div style="display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; padding: 10px 0; border-top: 1px solid var(--border); font-size: 13px">
       <span style="font-weight: 700">${x.name}</span><code>${x.prefix}…</code>
       <span style="color: var(--muted); font-size: 12px">${x.campaignIds ? x.campaignIds.map((id) => campaigns.find((c) => c.id === id)?.name || id).join(', ') : 'all campaigns'} · last used ${fmt(x.lastUsedAt)}</span>
-      <button type="button" class="btn btn-sm" style="margin-left: auto" onClick=${() => revoke(x)}>Revoke</button></div>`)}</div>` : html`<p style="margin: 0; font-size: 13px; color: var(--muted)">No keys yet.</p>`}
+      <button type="button" class="btn btn-sm" style="margin-left: auto" onClick=${() => revoke(x)}>Revoke</button></div>`)}</div>` : html`<p style="margin: 0; font-size: 13px; color: var(--muted)">No keys yet.</p>`}`;
+}
 
+export function ApiKeys() {
+  const k = useData('/api/keys'), [fresh, setFresh] = useState(null), base = location.origin;
+  return html`<section id="api" class="glass" aria-labelledby="api-h" style=${SECTION}>
+    <div><h2 id="api-h" style=${H2}>API</h2><p style=${SUB}>Read your campaign data from your own systems. To ask an AI tool about it, see <a href="/setup#mcp">MCP</a>. Both use the same keys.</p></div>
+    <${Keys} k=${k} fresh=${fresh} setFresh=${setFresh} example="e.g. BI dashboard" />
     <details>
       <summary style="cursor: pointer; font-size: 14px; font-weight: 700">API: ${k.data?.endpoints?.length || 10} endpoints, up to ${k.data?.maxMessages || 50} messages per call, no call quota</summary>
       <div style="display: flex; flex-direction: column; gap: 10px; margin-top: 10px">
-        <pre style=${CODE}>curl -H "Authorization: Bearer ${sample}" "${base}/api/v1/summary?range=7d"</pre>
+        <pre style=${CODE}>curl -H "Authorization: Bearer ${fresh || 'dxt_YOUR_KEY'}" "${base}/api/v1/summary?range=7d"</pre>
         <div style="display: flex; flex-direction: column">${(k.data?.endpoints || []).map((e) => html`<div style="display: flex; flex-wrap: wrap; gap: 4px 10px; padding: 7px 0; border-top: 1px solid var(--border); font-size: 12.5px"><code style="font-weight: 700">${e.method} ${e.path}</code><span style="color: var(--muted)">${e.about}</span></div>`)}</div>
         <p style="margin: 0; font-size: 12px; color: var(--label)">Every endpoint takes range (today, 7d, 30d, 60d, 90d), campaigns (ids, comma-separated), channel and sentiment. Full reference: docs/API.md.</p>
       </div>
     </details>
-    <details>
-      <summary style="cursor: pointer; font-size: 14px; font-weight: 700">AI connector: ask an AI tool about your campaigns</summary>
-      <div style="display: flex; flex-direction: column; gap: 10px; margin-top: 10px; font-size: 13px; line-height: 1.5">
-        <ol style="margin: 0; padding-left: 18px; display: flex; flex-direction: column; gap: 4px"><li>Create a key above and choose the campaigns it can read.</li><li>Add a custom connector in your AI tool with this address and the key as a Bearer token.</li><li>Ask, for example, “summarise the BYD campaign this week”.</li></ol>
-        <pre style=${CODE}>${base}/api/mcp</pre>
-        <pre style=${CODE}>Authorization: Bearer ${sample}</pre>
-        <p style="margin: 0; font-size: 12px; color: var(--label)">The connector is read-only. It returns volume by channel, sentiment, top hashtags and keywords, messages and comparisons. This prototype runs on your computer, so only AI tools on this computer can reach it. The guide in docs/AI-CONNECTOR.md has the exact command for a command-line AI tool.</p>
-      </div>
-    </details>
+  </section>`;
+}
+
+const TOOL_TEXT = { list_campaigns: 'Which campaigns there are: your brand and your competitors', campaign_summary: 'Volume by channel, sentiment, mentions per day, top hashtags, keywords and authors', search_messages: 'Posts and articles, newest first, by keyword, sentiment or channel', compare_campaigns: 'Share of voice and sentiment per campaign against the previous period', top_influencers: 'Authors and outlets by reach, engagement or number of mentions' };
+function Snippet({ label, value }) {
+  const { notify } = useApp();
+  const copy = async () => { try { await navigator.clipboard.writeText(value); notify({ msg: `${label} copied.` }); } catch { notify({ msg: 'Copy failed; select the text and copy it.' }); } };
+  return html`<div style="display: flex; flex-direction: column; gap: 6px; min-width: 0">
+    <div style="display: flex; align-items: center; justify-content: space-between; gap: 8px"><span style="font-size: 12px; color: var(--muted)">${label}</span><button type="button" class="btn btn-sm" aria-label=${`Copy: ${label}`} onClick=${copy}>Copy</button></div>
+    <pre style=${CODE}>${value}</pre></div>`;
+}
+// MCP: lets an AI tool read the campaign data itself, with a key from this page.
+export function Mcp() {
+  const k = useData('/api/keys'), [fresh, setKey] = useState(null), [check, setCheck] = useState(null), [busy, setBusy] = useState(false);
+  const url = `${location.origin}/api/mcp`, key = fresh || 'dxt_YOUR_KEY', local = /^(localhost|127\.|\[::1\])/.test(location.hostname);
+  const setFresh = (x) => { setKey(x); setCheck(null); };
+  // Speaks to the connector just as an AI tool does: say hello, then ask which tools there are.
+  const run = async () => {
+    setBusy(true);
+    try {
+      const call = async (id, method, params) => { const r = await fetch('/api/mcp', { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${fresh}` }, body: JSON.stringify({ jsonrpc: '2.0', id, method, params }) }), j = await r.json().catch(() => null); if (!r.ok || !j?.result) throw new Error(j?.error?.message || j?.error || `The server answered ${r.status}`); return j.result; };
+      await call(1, 'initialize', { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 'setup-check', version: '1' } });
+      const { tools } = await call(2, 'tools/list', {}), { content, isError } = await call(3, 'tools/call', { name: 'list_campaigns', arguments: {} }); if (isError) throw new Error(content[0].text);
+      const n = JSON.parse(content[0].text).data.length; setCheck({ ok: true, text: `It works: ${tools.length} tools, and this key reads ${n} ${n === 1 ? 'campaign' : 'campaigns'}.` }); k.reload();
+    } catch (e) { setCheck({ ok: false, text: `The check failed: ${e.message}` }); } finally { setBusy(false); }
+  };
+  const step = (n, title, inner) => html`<div style="display: flex; flex-direction: column; gap: 12px; padding-top: 14px; border-top: 1px solid var(--border); min-width: 0"><h3 style="margin: 0; font-size: 14px; font-weight: 700">${n}. ${title}</h3>${inner}</div>`;
+  return html`<section id="mcp" class="glass" aria-labelledby="mcp-h" style=${SECTION}>
+    <div><h2 id="mcp-h" style=${H2}>MCP</h2><p style=${SUB}>Connect an AI tool to your campaign data and ask it questions there. It can read, never change anything, and uses no AI credits here.</p></div>
+    ${step(1, 'Create a key', html`<${Keys} k=${k} fresh=${fresh} setFresh=${setFresh} example="e.g. My AI assistant" after=${html`<div style="display: flex; flex-wrap: wrap; align-items: center; gap: 10px"><button type="button" class="btn" disabled=${busy} onClick=${run}>${busy ? 'Checking…' : 'Check the connection'}</button>${check ? html`<span role="status" style=${`font-size: 13px; font-weight: 600; color: ${check.ok ? 'var(--pos-text)' : 'var(--neg-text)'}`}>${check.text}</span>` : null}</div>`} />`)}
+    ${step(2, 'Add it to your AI tool', html`<p style="margin: 0; font-size: 13px; line-height: 1.5; color: var(--muted)">Where the tool asks for a remote MCP server or a custom connector, give it the address and the header. Tools that are set up with a file take the block below.${fresh ? '' : ' Put your own key in place of dxt_YOUR_KEY.'}</p>
+      <${Snippet} label="Address" value=${url} /><${Snippet} label="Header" value=${`Authorization: Bearer ${key}`} />
+      <${Snippet} label="Settings file" value=${JSON.stringify({ mcpServers: { dxt360: { type: 'http', url, headers: { Authorization: `Bearer ${key}` } } } }, null, 2)} />
+      ${local ? html`<p style="margin: 0; font-size: 12px; color: var(--label)">This app runs on this computer, so only AI tools on this computer can reach it. Web-based ones need the app at a public https address.</p>` : null}`)}
+    ${step(3, 'Ask', html`<p style="margin: 0; font-size: 13px; line-height: 1.5; color: var(--muted)">For example: “Summarise our brand this week”, “Compare us with our competitors over 30 days” or “What are today’s negative posts about?”</p>
+      <div style="display: flex; flex-direction: column">${(k.data?.tools || []).map((x) => html`<div style="display: flex; flex-wrap: wrap; gap: 4px 10px; padding: 7px 0; border-top: 1px solid var(--border); font-size: 12.5px"><code style="font-weight: 700">${x}</code><span style="color: var(--muted)">${TOOL_TEXT[x] || ''}</span></div>`)}</div>`)}
   </section>`;
 }
 
@@ -143,13 +172,14 @@ export function useQuota() {
   useEffect(() => { const on = () => q.reload(); addEventListener('quota-changed', on); return () => removeEventListener('quota-changed', on); }, []);
   return q;
 }
-function Meter({ label, part, unit }) {
+function Meter({ label, part, unit, note }) {
   const tone = part.full ? 'var(--neg)' : part.percent >= 90 ? '#F0A63A' : 'var(--cta)';
   return html`<div style="flex: 1 1 260px; min-width: 0; padding: 14px; border-radius: 16px; background: var(--surface2); border: 1px solid var(--border)">
     <div style="font-size: 12px; color: var(--muted)">${label}</div>
     <div style="display: flex; align-items: baseline; gap: 6px; margin-top: 2px; font-variant-numeric: tabular-nums"><span style="font-family: var(--font-d); font-size: 24px; font-weight: 700">${fmtN(part.used)}</span><span style="font-size: 13px; color: var(--muted)">of ${fmtN(part.limit)} ${unit}</span></div>
     <div role="img" aria-label=${`${part.percent}% used`} style="height: 8px; border-radius: 999px; background: var(--track); overflow: hidden; margin-top: 8px"><span style=${`display: block; height: 100%; width: ${Math.min(100, part.percent)}%; min-width: ${part.used ? 3 : 0}px; background: ${tone}`}></span></div>
     <div style="margin-top: 6px; font-size: 12px; color: var(--muted); font-variant-numeric: tabular-nums">${part.percent}% used · ${fmtN(part.remaining)} left</div>
+    ${note ? html`<div style="margin-top: 2px; font-size: 12px; color: var(--muted); font-variant-numeric: tabular-nums">${note}</div>` : null}
   </div>`;
 }
 export function Quota() {
@@ -165,9 +195,9 @@ export function Quota() {
   };
   const INPUT = 'height: 36px; padding: 0 10px; border-radius: 10px; border: 1px solid var(--border); background: var(--surface2); color: var(--text); font: inherit; font-size: 13px; width: 100%; box-sizing: border-box';
   return html`<section id="quota" class="glass" aria-labelledby="q-h" style=${SECTION}>
-    <div><h2 id="q-h" style=${H2}>Plan and quota</h2><p style=${SUB}>Messages held and active campaigns count against your plan. Marking posts as noise, excluding an account or removing a campaign returns quota at once.</p></div>
+    <div><h2 id="q-h" style=${H2}>Plan and quota</h2><p style=${SUB}>Messages held (mentions and the comments you retrieve from the platforms) and active campaigns count against your plan. Marking posts as noise, excluding an account or removing a campaign returns quota at once.</p></div>
     ${d.messages.full ? html`<p role="alert" style="margin: 0; padding: 10px 12px; border-radius: 12px; background: var(--neg-soft); color: var(--neg-text); font-size: 13px; font-weight: 600">The message quota is full, so new mentions are not being collected. Mark posts as noise or remove a campaign to free space.</p>` : null}
-    <div style="display: flex; flex-wrap: wrap; gap: 12px"><${Meter} label="Messages" part=${d.messages} unit="messages" /><${Meter} label="Campaigns" part=${d.campaigns} unit="campaigns" /></div>
+    <div style="display: flex; flex-wrap: wrap; gap: 12px"><${Meter} label="Messages" part=${d.messages} unit="messages" note=${`${fmtN(d.messages.posts)} ${d.messages.posts === 1 ? 'mention' : 'mentions'} · ${fmtN(d.messages.comments)} retrieved ${d.messages.comments === 1 ? 'comment' : 'comments'}`} /><${Meter} label="Campaigns" part=${d.campaigns} unit="campaigns" /></div>
     <p style="margin: 0; font-size: 12px; color: var(--label)">Returned so far: ${fmtN(d.returned.deletedPosts)} ${d.returned.deletedPosts === 1 ? 'post' : 'posts'} marked as noise (kept 30 days under Noise, restorable) and ${fmtN(d.returned.removedCampaigns)} removed ${d.returned.removedCampaigns === 1 ? 'campaign' : 'campaigns'}. Messages counted are those this app holds now; periods you have not opened yet are not loaded.</p>
     ${edit ? html`<form onSubmit=${save} style="display: flex; flex-wrap: wrap; gap: 8px; align-items: flex-end">
       <label style="flex: 1 1 160px; display: flex; flex-direction: column; gap: 4px; font-size: 12px; color: var(--muted)">Message quota<input type="number" min="100" step="1" value=${edit.messages} onInput=${(e) => setEdit({ ...edit, messages: e.currentTarget.value })} style=${INPUT} /></label>
@@ -177,7 +207,7 @@ export function Quota() {
   </section>`;
 }
 
-// AI tagging: entities and image objects. A per-post cost with its own spend cap, apart from the AI allowance.
+// AI tagging: entities and image objects. A per-post cost with its own credit limit, apart from the AI allowance.
 export function Tagging() {
   const { notify } = useApp();
   const t = useData('/api/tagging');
@@ -187,29 +217,28 @@ export function Tagging() {
   if (!d || d.entities === undefined) return null;
   const set = async (body, msg) => { try { await api('/api/tagging', { method: 'POST', body }); notify({ msg }); setCap(null); t.reload(); } catch (e) { notify({ msg: e.message }); } };
   const used = d.capUsd ? Math.min(1, d.spentUsd / d.capUsd) : 1;
-  const usd = (n) => `$${Number(n).toFixed(2)}`;
   const INPUT = 'height: 36px; padding: 0 10px; border-radius: 10px; border: 1px solid var(--border); background: var(--surface2); color: var(--text); font: inherit; font-size: 13px';
   const line = (label, p) => html`<div style="flex: 1 1 220px; min-width: 0; padding: 12px 14px; border-radius: 14px; background: var(--surface2); border: 1px solid var(--border)"><div style="font-size: 12px; color: var(--muted)">${label}</div><div style="font-family: var(--font-d); font-size: 20px; font-weight: 700; font-variant-numeric: tabular-nums">${fmtN(p.tagged)} <span style="font-size: 13px; font-weight: 500; color: var(--muted)">of ${fmtN(p.total)}</span></div><div style="font-size: 12px; color: var(--muted)">${p.pending ? `${fmtN(p.pending)} waiting` : 'all done'}</div></div>`;
   return html`<section id="tagging" class="glass" aria-labelledby="tg-h" style=${SECTION}>
-    <div><h2 id="tg-h" style=${H2}>AI tagging</h2><p style=${SUB}>AI reads each post to find named entities, and looks at its picture to list what is in it. This is a cost per post, so it has its own spend cap, separate from the AI allowance in the header.</p></div>
+    <div><h2 id="tg-h" style=${H2}>AI tagging</h2><p style=${SUB}>AI reads each post to find named entities, and looks at its picture to list what is in it. This is a cost per post, so it has its own credit limit, separate from the AI allowance in the header.</p></div>
     <div style="display: flex; flex-wrap: wrap; align-items: center; gap: 10px 18px">
       <label style="display: inline-flex; align-items: center; gap: 8px; font-size: 14px; font-weight: 700"><input type="checkbox" checked=${d.enabled} onChange=${() => set({ enabled: !d.enabled }, d.enabled ? 'AI tagging switched off.' : 'AI tagging switched on.')} style="width: 16px; height: 16px; accent-color: var(--cta)" />Tag posts with AI</label>
       <label style="display: inline-flex; align-items: center; gap: 8px; font-size: 13px; color: var(--muted)">Posts from
         <select value=${d.window} onChange=${(e) => set({ window: e.currentTarget.value }, 'Tagging period updated.')} style=${INPUT}><option value="today">today</option><option value="7d">the last 7 days</option><option value="30d">the last 30 days</option></select></label>
     </div>
     <div>
-      <div style="display: flex; align-items: baseline; gap: 6px; font-variant-numeric: tabular-nums"><span style="font-family: var(--font-d); font-size: 22px; font-weight: 700">${usd(d.spentUsd)}</span><span style="font-size: 13px; color: var(--muted)">spent of a ${usd(d.capUsd)} cap</span></div>
-      <div role="img" aria-label=${`${Math.round(used * 100)}% of the tagging cap used`} style="height: 8px; border-radius: 999px; background: var(--track); overflow: hidden; margin-top: 8px"><span style=${`display: block; height: 100%; width: ${(used * 100).toFixed(1)}%; background: ${d.capReached ? 'var(--neg)' : 'var(--cta)'}`}></span></div>
+      <div style="display: flex; align-items: baseline; gap: 6px; font-variant-numeric: tabular-nums"><span style="font-family: var(--font-d); font-size: 22px; font-weight: 700">${creditsNumber(d.spentUsd)}</span><span style="font-size: 13px; color: var(--muted)">of ${fmtCredits(d.capUsd)} used</span></div>
+      <div role="img" aria-label=${`${Math.round(used * 100)}% of the tagging credit limit used`} style="height: 8px; border-radius: 999px; background: var(--track); overflow: hidden; margin-top: 8px"><span style=${`display: block; height: 100%; width: ${(used * 100).toFixed(1)}%; background: ${d.capReached ? 'var(--neg)' : 'var(--cta)'}`}></span></div>
     </div>
     ${d.error ? html`<p role="alert" style="margin: 0; font-size: 13px; color: var(--neg-text)">Tagging stopped: ${d.error}. It tries again by itself.</p>`
-      : d.capReached ? html`<p role="status" style="margin: 0; font-size: 13px; color: var(--muted)">The cap is reached, so tagging is paused. Raise the cap to continue.</p>`
+      : d.capReached ? html`<p role="status" style="margin: 0; font-size: 13px; color: var(--muted)">The limit is reached, so tagging is paused. Raise it to continue.</p>`
       : d.enabled && d.running ? html`<p role="status" style="margin: 0; font-size: 13px; color: var(--muted)"><span class="spinner" style="display: inline-block; vertical-align: -2px; width: 12px; height: 12px"></span> Tagging now…</p>` : null}
     <div style="display: flex; flex-wrap: wrap; gap: 12px">${line('Posts tagged for entities', d.entities)}${line('Images analysed', d.objects)}</div>
-    ${cap === null ? html`<button type="button" class="btn" style="align-self: flex-start" onClick=${() => setCap(String(d.capUsd))}>Change spend cap</button>`
-      : html`<form onSubmit=${(e) => { e.preventDefault(); set({ capUsd: Number(cap) }, 'Tagging spend cap updated.'); }} style="display: flex; flex-wrap: wrap; gap: 8px; align-items: flex-end">
-        <label style="display: flex; flex-direction: column; gap: 4px; font-size: 12px; color: var(--muted)">Spend cap (USD, total)<input type="number" min="0" max="10000" step="0.5" value=${cap} onInput=${(e) => setCap(e.currentTarget.value)} style=${INPUT} /></label>
+    ${cap === null ? html`<button type="button" class="btn" style="align-self: flex-start" onClick=${() => setCap(String(Math.round(toCredits(d.capUsd))))}>Change credit limit</button>`
+      : html`<form onSubmit=${(e) => { e.preventDefault(); set({ capUsd: fromCredits(cap) }, 'Tagging credit limit updated.'); }} style="display: flex; flex-wrap: wrap; gap: 8px; align-items: flex-end">
+        <label style="display: flex; flex-direction: column; gap: 4px; font-size: 12px; color: var(--muted)">Credit limit (total)<input type="number" min="0" max="1000000" step="1" value=${cap} onInput=${(e) => setCap(e.currentTarget.value)} style=${INPUT} /></label>
         <button class="btn btn-cta">Save</button><button type="button" class="btn" onClick=${() => setCap(null)}>Cancel</button></form>`}
-    <p style="margin: 0; font-size: 12px; color: var(--label)">The spend cap is a running total, not a monthly budget. A picture shared by many posts is analysed once. Results show under Dashboard → Entities.</p>
+    <p style="margin: 0; font-size: 12px; color: var(--label)">The limit is a running total, not a monthly budget. A picture shared by many posts is analysed once. Results show under Dashboards → Entities.</p>
   </section>`;
 }
 
@@ -226,11 +255,10 @@ export function VideoProgrammes() {
   const has = (n) => d.programmes.some((x) => x.toLowerCase() === n.toLowerCase());
   const add = (n) => { const v = n.trim(); if (!v || has(v)) return; save([...d.programmes, v], `${v} added.`); setName(''); };
   const a = d.auto, used = a.capUsd ? Math.min(1, a.spentUsd / a.capUsd) : 1;
-  const usd = (n) => `$${Number(n).toFixed(2)}`;
   const INPUT = 'height: 36px; padding: 0 10px; border-radius: 10px; border: 1px solid var(--border); background: var(--surface2); color: var(--text); font: inherit; font-size: 13px';
   const open = d.suggestions.filter((x) => !x.listed).slice(0, 18);
   return html`<section id="video-news" class="glass" aria-labelledby="vn-h" style=${SECTION}>
-    <div><h2 id="vn-h" style=${H2}>Video news programmes</h2><p style=${SUB}>The YouTube news programmes to follow. Their videos that match your campaigns appear under Dashboard → Video news, where AI writes down what is said and sums it up.</p></div>
+    <div><h2 id="vn-h" style=${H2}>Video news programmes</h2><p style=${SUB}>The YouTube news programmes to follow. Their videos that match your campaigns appear under Dashboards → Video news, where AI writes down what is said and sums it up.</p></div>
     <div>
       <div style="font-size: 12px; font-weight: 700; color: var(--muted); margin-bottom: 6px">Following ${fmtN(d.programmes.length)} of up to 60</div>
       ${d.programmes.length ? html`<div style="display: flex; flex-wrap: wrap; gap: 6px">${d.programmes.map((n) => html`<span style="display: inline-flex; align-items: center; gap: 6px; height: 32px; padding: 0 6px 0 12px; border-radius: 999px; background: var(--cta-soft); color: var(--accent-text); font-size: 13px; font-weight: 600">${n}<button type="button" aria-label=${`Stop following ${n}`} onClick=${() => save(d.programmes.filter((x) => x !== n), `${n} removed.`)} style="width: 24px; height: 24px; border-radius: 999px; border: 0; background: transparent; color: inherit; font-size: 15px; line-height: 1">×</button></span>`)}</div>`
@@ -246,16 +274,16 @@ export function VideoProgrammes() {
     </div>` : null}
     <div style="border-top: 1px solid var(--border); padding-top: 14px; display: flex; flex-direction: column; gap: 10px">
       <label style="display: inline-flex; align-items: center; gap: 8px; font-size: 14px; font-weight: 700"><input type="checkbox" checked=${a.enabled} onChange=${() => auto({ enabled: !a.enabled, lang }, a.enabled ? 'Automatic video summaries switched off.' : 'Automatic video summaries switched on.')} style="width: 16px; height: 16px; accent-color: var(--cta)" />Summarise today's new videos from these programmes automatically</label>
-      <p style="margin: 0; font-size: 12px; color: var(--muted)">Off: a video is summarised when someone asks, against the AI allowance. On: new videos are summarised as they arrive, as a background cost with its own spend cap (roughly a fifth of a cent per minute of video; lengths are not known before a video is read).</p>
+      <p style="margin: 0; font-size: 12px; color: var(--muted)">Off: a video is summarised when someone asks, against the AI allowance. On: new videos are summarised as they arrive, as a background cost with its own credit limit (roughly a fifth of a credit per minute of video; lengths are not known before a video is read).</p>
       <div style="display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; font-size: 13px; font-variant-numeric: tabular-nums">
-        <span><b>${usd(a.spentUsd)}</b> spent of a ${usd(a.capUsd)} cap</span>
-        <span role="img" aria-label=${`${Math.round(used * 100)}% of the video cap used`} style="flex: 1 1 160px; height: 8px; border-radius: 999px; background: var(--track); overflow: hidden"><span style=${`display: block; height: 100%; width: ${(used * 100).toFixed(1)}%; background: ${a.capReached ? 'var(--neg)' : 'var(--cta)'}`}></span></span>
+        <span><b>${creditsNumber(a.spentUsd)}</b> of ${fmtCredits(a.capUsd)} used</span>
+        <span role="img" aria-label=${`${Math.round(used * 100)}% of the video credit limit used`} style="flex: 1 1 160px; height: 8px; border-radius: 999px; background: var(--track); overflow: hidden"><span style=${`display: block; height: 100%; width: ${(used * 100).toFixed(1)}%; background: ${a.capReached ? 'var(--neg)' : 'var(--cta)'}`}></span></span>
         <span style="color: var(--muted)">Today: ${fmtN(a.today.videos)} ${a.today.videos === 1 ? 'video' : 'videos'}, ${fmtN(a.today.pending)} waiting</span>
       </div>
       ${a.error ? html`<p role="alert" style="margin: 0; font-size: 13px; color: var(--neg-text)">Stopped: ${a.error}. It tries again by itself.</p>` : null}
-      ${cap === null ? html`<button type="button" class="btn" style="align-self: flex-start" onClick=${() => setCap(String(a.capUsd))}>Change spend cap</button>`
-        : html`<form onSubmit=${(e) => { e.preventDefault(); auto({ capUsd: Number(cap) }, 'Video spend cap updated.'); }} style="display: flex; flex-wrap: wrap; gap: 8px; align-items: flex-end">
-          <label style="display: flex; flex-direction: column; gap: 4px; font-size: 12px; color: var(--muted)">Spend cap (USD, total)<input type="number" min="0" max="10000" step="0.5" value=${cap} onInput=${(e) => setCap(e.currentTarget.value)} style=${INPUT} /></label>
+      ${cap === null ? html`<button type="button" class="btn" style="align-self: flex-start" onClick=${() => setCap(String(Math.round(toCredits(a.capUsd))))}>Change credit limit</button>`
+        : html`<form onSubmit=${(e) => { e.preventDefault(); auto({ capUsd: fromCredits(cap) }, 'Video credit limit updated.'); }} style="display: flex; flex-wrap: wrap; gap: 8px; align-items: flex-end">
+          <label style="display: flex; flex-direction: column; gap: 4px; font-size: 12px; color: var(--muted)">Credit limit (total)<input type="number" min="0" max="1000000" step="1" value=${cap} onInput=${(e) => setCap(e.currentTarget.value)} style=${INPUT} /></label>
           <button class="btn btn-cta">Save</button><button type="button" class="btn" onClick=${() => setCap(null)}>Cancel</button></form>`}
     </div>
   </section>`;

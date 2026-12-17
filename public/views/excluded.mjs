@@ -2,8 +2,10 @@
 import { html, useApp, useData, api, useState, CHANNELS, CHANNEL_COLOR, initials } from '../lib.mjs';
 import { Loading, ErrorBox, Avatar, PostTime, LangTag } from '../components.mjs';
 import { SubNav, useSideCounts } from './mydata.mjs';
+import { SOCIAL } from './postactions.mjs';
 
 const EX_CHANNELS = [2, 1, 6, 11, 7, 3];
+const word = (channelId) => (SOCIAL.includes(Number(channelId)) ? 'account' : 'publisher');
 const PH = { 2: 'Page or profile name as it appears in DXT360', 1: 'Account name as it appears in DXT360', 6: 'Account name', 11: 'Account name', 7: 'Channel name', 3: 'Outlet name, for example KUMPARAN' };
 const INPUT = 'height: 40px; padding: 0 14px; border-radius: 12px; border: 1px solid var(--border); background: var(--surface); color: var(--text); font: inherit; font-size: 13px; outline: 0';
 
@@ -57,15 +59,15 @@ export function Excluded() {
         </div>
       </div>
       <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 12px">
-        <label style="display: flex; flex-direction: column; gap: 6px; font-size: 12px; color: var(--muted)">Account
+        <label style="display: flex; flex-direction: column; gap: 6px; font-size: 12px; color: var(--muted)">${word(add.channelId) === 'publisher' ? 'Publisher' : 'Account'}
           <input type="text" required maxlength="200" value=${add.author} onInput=${(e) => setAdd({ ...add, author: e.currentTarget.value })} placeholder=${PH[add.channelId]} style=${INPUT} /></label>
         <label style="display: flex; flex-direction: column; gap: 6px; font-size: 12px; color: var(--muted)">Reason (optional)
           <input type="text" maxlength="300" value=${add.reason} onInput=${(e) => setAdd({ ...add, reason: e.currentTarget.value })} placeholder="For example: spam, property ads, off-topic" style=${INPUT} /></label>
       </div>
       <div style="display: flex; flex-wrap: wrap; align-items: center; gap: 10px">
-        <p style="margin: 0; flex: 1 1 280px; font-size: 12px; color: var(--label)">Matched by account name and channel, ignoring capitals. All its posts, including ones already collected, stop showing in this app. DXT360 itself is not changed. You can include it again at any time.</p>
+        <p style="margin: 0; flex: 1 1 280px; font-size: 12px; color: var(--label)">Matched by ${word(add.channelId)} name and channel, ignoring capitals. All its posts, including ones already collected, stop showing in this app. DXT360 itself is not changed. You can include it again at any time.</p>
         <button type="button" onClick=${() => setAdd(null)} style="height: 38px; padding: 0 16px; border-radius: 999px; border: 1px solid var(--border); background: transparent; color: var(--text); font-size: 13px; font-weight: 600">Cancel</button>
-        <button style="height: 38px; padding: 0 16px; border-radius: 999px; border: 0; background: var(--cta); color: var(--on-cta); font-size: 13px; font-weight: 700">Exclude account</button>
+        <button style="height: 38px; padding: 0 16px; border-radius: 999px; border: 0; background: var(--cta); color: var(--on-cta); font-size: 13px; font-weight: 700">Exclude ${word(add.channelId)}</button>
       </div>
     </form>` : null}
 
@@ -76,17 +78,17 @@ export function Excluded() {
     <div style="display: flex; flex-wrap: wrap; align-items: center; gap: 10px">
       <label style="display: flex; align-items: center; gap: 8px; height: 40px; width: 300px; max-width: 100%; padding: 0 14px; box-sizing: border-box; border-radius: 999px; border: 1px solid var(--border); background: var(--surface2); color: var(--muted)">
         <svg aria-hidden="true" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="7"/><path d="m21 21-4.3-4.3"/></svg>
-        <span class="sr">Search by account</span>
-        <input type="search" value=${q} onInput=${(e) => setQ(e.currentTarget.value)} placeholder="Search by account" style="flex: 1; min-width: 0; background: transparent; border: 0; outline: 0; color: var(--text); font: inherit; font-size: 13px" />
+        <span class="sr">Search by account or publisher</span>
+        <input type="search" value=${q} onInput=${(e) => setQ(e.currentTarget.value)} placeholder="Search by account or publisher" style="flex: 1; min-width: 0; background: transparent; border: 0; outline: 0; color: var(--text); font: inherit; font-size: 13px" />
       </label>
-      ${list.length ? html`<span style="margin-left: auto; font-size: 12px; color: var(--label)">Showing ${shown.length} ${shown.length === 1 ? 'account' : 'accounts'}${chan === 'all' ? '' : ` on ${CHANNELS[chan]}`} of ${list.length} excluded</span>` : null}
+      ${list.length ? html`<span style="margin-left: auto; font-size: 12px; color: var(--label)">Showing ${shown.length} ${shown.length === 1 ? (chan === 'all' ? 'source' : word(chan)) : (chan === 'all' ? 'sources' : `${word(chan)}s`)}${chan === 'all' ? '' : ` on ${CHANNELS[chan]}`} of ${list.length} excluded</span>` : null}
     </div>
 
     ${error ? html`<${ErrorBox} error=${error} onRetry=${reload} />` : loading && !data ? html`<${Loading} />` : shown.length ? html`
       <div style="overflow-x: auto; border-radius: 16px; border: 1px solid var(--border)">
         <table class="rtable" style="width: 100%; min-width: 900px; border-collapse: collapse; font-size: 13px">
           <thead><tr style="background: var(--surface2); text-align: left; color: var(--label); font-size: 12px">
-            <th scope="col" style="padding: 10px 14px; font-weight: 600">Account</th><th scope="col" style="padding: 10px 14px; font-weight: 600">Why it was excluded</th>
+            <th scope="col" style="padding: 10px 14px; font-weight: 600">Account or publisher</th><th scope="col" style="padding: 10px 14px; font-weight: 600">Why it was excluded</th>
             <th scope="col" style="padding: 10px 14px; font-weight: 600; white-space: nowrap">Excluded by</th><th scope="col" style="padding: 10px 14px; font-weight: 600; white-space: nowrap">Date excluded</th>
             <th scope="col" style="padding: 10px 14px"><span class="sr">Actions</span></th></tr></thead>
           <tbody>${shown.map((x) => html`<tr style="border-top: 1px solid var(--border); vertical-align: top">
@@ -102,8 +104,8 @@ export function Excluded() {
       </div>` : html`
       <div style="padding: 48px 16px; border-radius: 16px; border: 1px dashed var(--border); display: flex; flex-direction: column; align-items: center; gap: 10px; text-align: center">
         <span aria-hidden="true" style="width: 56px; height: 56px; border-radius: 999px; background: var(--cta-soft); color: var(--accent-text); display: inline-flex; align-items: center; justify-content: center"><svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="9" cy="8" r="4"/><path d="M2 21a7 7 0 0 1 14 0M17 8h5"/></svg></span>
-        <div style="font-family: var(--font-d); font-weight: 700; font-size: 17px">${list.length ? (q ? 'No accounts match' : `No excluded ${CHANNELS[chan]} accounts`) : 'No excluded accounts'}</div>
-        <p style="margin: 0; max-width: 420px; font-size: 13px; color: var(--muted)">${list.length ? 'Pick another channel or clear the search.' : 'Every account is being collected. Exclude one from a mention’s ⋮ menu in My Data, or with Exclude an account above.'}</p>
+        <div style="font-family: var(--font-d); font-weight: 700; font-size: 17px">${list.length ? (q ? 'Nothing matches' : `No excluded ${CHANNELS[chan]} ${word(chan)}s`) : 'No excluded accounts'}</div>
+        <p style="margin: 0; max-width: 420px; font-size: 13px; color: var(--muted)">${list.length ? 'Pick another channel or clear the search.' : 'Every account and publisher is being collected. Exclude one from a mention’s ⋮ menu in My Data, or with Exclude an account above.'}</p>
         <a href="/my-data" style="margin-top: 4px; height: 36px; padding: 0 14px; border-radius: 999px; background: var(--cta-soft); color: var(--accent-text); font-size: 13px; font-weight: 600; display: inline-flex; align-items: center">Open My Data</a>
       </div>`}
   </section>`;

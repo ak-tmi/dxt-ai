@@ -1,7 +1,7 @@
 // Entities: named entities the AI found in posts (nine groups), as a treemap or a table, sized by messages or
 // engagement and shown by count or by sentiment; plus a word cloud of objects seen in post images.
 // Figures cover the posts tagged so far, and the page says how many that is.
-import { html, useApp, useData, qs, fmtN, fmtCompact, useState, useEffect, useRef, useNarrow } from '../lib.mjs';
+import { html, fmtCredits, useApp, useData, qs, fmtN, fmtCompact, useState, useEffect, useRef, useNarrow } from '../lib.mjs';
 import { Loading, ErrorBox, Empty, DataNote } from '../components.mjs';
 import { FilterBar, DashTabs } from '../header.mjs';
 import { WordCloud } from './wordcloud.mjs';
@@ -43,7 +43,7 @@ function Coverage({ c, tagging, range, what }) {
     ${c.total && c.tagged >= c.total ? `Based on all ${fmtN(c.total)} ${what} in this period.` : `Based on ${fmtN(c.tagged)} of ${fmtN(c.total)} ${what} tagged so far (${pct}%).`}
     ${!tagging || c.tagged >= c.total ? '' : !tagging.enabled ? html` AI tagging is switched off. <a href="/setup#tagging" style="color: var(--accent-text); font-weight: 600">Turn it on in Setup</a>.`
       : tagging.error ? html` <span style="color: var(--neg-text)">Tagging stopped: ${tagging.error}.</span>`
-      : tagging.capReached ? html` Tagging stopped at its ${`$${tagging.capUsd.toFixed(2)}`} spend cap. <a href="/setup#tagging" style="color: var(--accent-text); font-weight: 600">Raise it in Setup</a>.`
+      : tagging.capReached ? html` Tagging stopped at its limit of ${fmtCredits(tagging.capUsd)}. <a href="/setup#tagging" style="color: var(--accent-text); font-weight: 600">Raise it in Setup</a>.`
       : beyond ? html` Tagging covers ${tagging.window === 'today' ? 'today' : `the last ${tagging.window === '7d' ? 7 : 30} days`}; older posts in this period are not tagged. <a href="/setup#tagging" style="color: var(--accent-text); font-weight: 600">Change in Setup</a>.`
       : tagging.running ? html` <span class="spinner" style="display: inline-block; vertical-align: -2px; width: 11px; height: 11px; border-width: 1.5px"></span> Tagging the rest now.` : ''}
   </p>`;

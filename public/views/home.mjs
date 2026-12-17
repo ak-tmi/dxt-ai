@@ -1,5 +1,5 @@
 // Home, ported from the canvas board (Home.dc.html): AI summary, Dig deeper, KPI tiles, Trend Analysis.
-import { html, useApp, useData, qs, api, fmtN, fmtCompact, useState, useEffect, useRef, useNarrow } from '../lib.mjs';
+import { html, useApp, useData, qs, api, fmtN, fmtCompact, useState, useEffect, useRef, useNarrow, summaryText } from '../lib.mjs';
 import { Loading, ErrorBox, Empty, DataNote } from '../components.mjs';
 import { FilterBar, DashTabs } from '../header.mjs';
 import { EventBox, DriverBox, usePrewritePoints } from './dashboards.mjs';
@@ -154,7 +154,7 @@ function SummaryCards({ campaignIds, range, o, ready }) {
   useEffect(() => { if (aiOn && ready && o.total > 0) run(); }, [campaignIds.join(','), range, lang, ready, aiOn]);
   const sc = o.sentiment;
   const today = new Intl.DateTimeFormat('en-GB', { timeZone: tz, day: 'numeric', month: 'short', year: 'numeric' }).format(new Date());
-  const qList = s.data?.questions?.length ? s.data.questions : t.sugg;
+  const qList = s.data?.questions?.length ? s.data.questions.map(summaryText) : t.sugg;
   const chip = (dot, text) => html`<span style="display: inline-flex; align-items: center; gap: 6px; padding: 4px 12px; border-radius: 999px; background: var(--chip); font-size: 13px"><span aria-hidden="true" style=${`width: 8px; height: 8px; border-radius: 999px; background: ${dot}`}></span>${text}</span>`;
 
   return html`<div style="display: flex; flex-wrap: wrap; gap: 14px; align-items: stretch">
@@ -168,8 +168,8 @@ function SummaryCards({ campaignIds, range, o, ready }) {
         : s.loading ? html`<${Loading} label="Reading the mentions…" />`
         : s.error ? html`<${ErrorBox} error=${s.error} onRetry=${() => run()} />`
         : s.data ? html`
-          ${s.data.headline ? html`<h2 style="margin: 0; font-family: var(--font-d); font-weight: 800; font-size: 24px; letter-spacing: -0.025em; line-height: 1.25">${s.data.headline}</h2>` : null}
-          <p style="margin: 0; font-size: 15px; line-height: 1.65; white-space: pre-wrap">${s.data.text}</p>
+          ${s.data.headline ? html`<h2 style="margin: 0; font-family: var(--font-d); font-weight: 800; font-size: 24px; letter-spacing: -0.025em; line-height: 1.25">${summaryText(s.data.headline)}</h2>` : null}
+          <p style="margin: 0; font-size: 15px; line-height: 1.65; white-space: pre-wrap">${summaryText(s.data.text)}</p>
           ${s.data.basis && s.data.basis.total !== o.total ? html`<p style="margin: 0; font-size: 12px; color: var(--muted)">Written from ${fmtN(s.data.basis.total)} mentions; ${o.total > s.data.basis.total ? `${fmtN(o.total - s.data.basis.total)} more have arrived since` : 'the count has changed since'}. <button type="button" class="link-btn" onClick=${() => run(true)}>Regenerate</button></p>` : null}` : null}
       <div style="display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 2px">
         ${s.data?.basis && s.data.basis.total !== o.total ? html`<span style="font-size: 12px; font-weight: 700; color: var(--label)">Now</span>` : null}

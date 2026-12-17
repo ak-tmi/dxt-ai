@@ -1,6 +1,6 @@
 // Video: what is said in a video (the block in a post's detail panel), and the Video news page, which lists the
 // videos of the news programmes chosen in Setup with their summaries and a written briefing.
-import { html, useApp, useData, qs, api, fmtN, fmtUsd, useState, useEffect, useRef, safeUrl, SENT_TONE } from '../lib.mjs';
+import { html, useApp, useData, qs, api, fmtN, fmtCredits, creditsNumber, useState, useEffect, useRef, safeUrl, SENT_TONE, summaryText } from '../lib.mjs';
 import { Loading, ErrorBox, Empty, DataNote, CampTag, PostTime, LangTag } from '../components.mjs';
 import { FilterBar, DashTabs } from '../header.mjs';
 import { runPool } from '../pool.mjs';
@@ -11,14 +11,14 @@ const H2 = 'margin: 0; font-family: var(--font-d); font-weight: 700; font-size: 
 const CARD = 'border-radius: 20px; padding: 18px; min-width: 0; display: flex; flex-direction: column; gap: 12px';
 const LABEL = 'font-size: 11px; font-weight: 700; letter-spacing: .06em; text-transform: uppercase; color: var(--label)';
 const chip = (tone) => { const c = SENT_TONE[tone] || SENT_TONE.null; return `padding: 2px 10px; border-radius: 999px; font-size: 11px; font-weight: 700; background: ${c[0]}; color: ${c[1]}; white-space: nowrap`; };
-const cents = (n) => (n < 0.005 ? 'under 1 cent' : fmtUsd(n));
+const cents = (n) => (n < 0.01 ? 'under 1 credit' : fmtCredits(n));
 const SUMMARISE_PARALLEL = 3; // videos worked on together by "Summarise all"
 
 // The summary of one analysed video: paragraph, key points, what is said about monitored campaigns, topics.
 function Summary({ s, t, campaigns = [], compact = false }) {
   const byId = new Map(campaigns.map((c) => [c.id, c]));
   return html`<div style="display: flex; flex-direction: column; gap: 10px; min-width: 0">
-    <p style="margin: 0; font-size: 14px; line-height: 1.6; overflow-wrap: anywhere">${s.summary} <span style=${chip(s.tone)}>${t[s.tone] || s.tone} tone</span></p>
+    <p style="margin: 0; font-size: 14px; line-height: 1.6; overflow-wrap: anywhere">${summaryText(s.summary)} <span style=${chip(s.tone)}>${t[s.tone] || s.tone} tone</span></p>
     ${s.mentions.length ? html`<div style="display: flex; flex-direction: column; gap: 6px">
       <div style=${LABEL}>About your campaigns</div>
       ${s.mentions.map((x) => html`<div style="display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px; font-size: 13px; line-height: 1.5">
@@ -27,7 +27,7 @@ function Summary({ s, t, campaigns = [], compact = false }) {
         <span style="flex: 1 1 200px; min-width: 0; overflow-wrap: anywhere">${x.said}${x.at ? html` <span style="color: var(--label); font-variant-numeric: tabular-nums">at ${x.at}</span>` : null}</span>
       </div>`)}
     </div>` : null}
-    ${!compact && s.keyPoints.length ? html`<div><div style=${LABEL}>Key points</div><ul style="margin: 6px 0 0; padding-left: 18px; font-size: 13px; line-height: 1.55">${s.keyPoints.map((k) => html`<li style="overflow-wrap: anywhere">${k}</li>`)}</ul></div>` : null}
+    ${!compact && s.keyPoints.length ? html`<div><div style=${LABEL}>Key points</div><ul style="margin: 6px 0 0; padding-left: 18px; font-size: 13px; line-height: 1.55">${s.keyPoints.map((k) => html`<li style="overflow-wrap: anywhere">${summaryText(k)}</li>`)}</ul></div>` : null}
     ${s.topics.length ? html`<div style="display: flex; flex-wrap: wrap; gap: 6px">${s.topics.map((k) => html`<span style="padding: 2px 10px; border-radius: 999px; background: var(--chip); color: var(--muted); font-size: 11px; font-weight: 600">${k}</span>`)}</div>` : null}
   </div>`;
 }
@@ -138,7 +138,7 @@ export function VideoNews() {
     ${kpi('No speech or unreadable', d.counts.noSpeech + d.counts.unreadable, d.counts.unreadable ? `${fmtN(d.counts.unreadable)} could not be read` : null)}
   </div>
   <p role="status" style="margin: 0; font-size: 12px; line-height: 1.5; color: var(--muted)">
-    ${d.auto.enabled ? html`Automatic summaries are on for today's videos (${fmtUsd(d.auto.spentUsd)} of a ${fmtUsd(d.auto.capUsd)} cap used)${d.auto.capReached ? '; the cap is reached, so they are paused' : d.auto.error ? html`; <span style="color: var(--neg-text)">stopped: ${d.auto.error}</span>` : d.auto.running ? '; working now' : ''}.` : 'Automatic summaries are off; videos are summarised when you ask.'}
+    ${d.auto.enabled ? html`Automatic summaries are on for today's videos (${creditsNumber(d.auto.spentUsd)} of ${fmtCredits(d.auto.capUsd)} used)${d.auto.capReached ? '; the limit is reached, so they are paused' : d.auto.error ? html`; <span style="color: var(--neg-text)">stopped: ${d.auto.error}</span>` : d.auto.running ? '; working now' : ''}.` : 'Automatic summaries are off; videos are summarised when you ask.'}
     ${' '}<a href="/setup#video-news" style="color: var(--accent-text); font-weight: 600">Programmes and automatic summaries</a>
   </p>
 
@@ -147,7 +147,7 @@ export function VideoNews() {
       <div style="flex: 1; min-width: 200px"><h2 style=${H2}>Briefing</h2><p style="margin: 3px 0 0; font-size: 13px; color: var(--muted)">What the programmes said, written from the ${fmtN(d.counts.summarised)} summarised ${d.counts.summarised === 1 ? 'video' : 'videos'}</p></div>
       ${d.counts.summarised ? html`<button type="button" class="btn ${digest ? '' : 'btn-cta'}" disabled=${dBusy} onClick=${() => writeDigest(Boolean(digest))}>${dBusy ? 'Writing…' : digest ? 'Write again' : 'Write briefing'}</button>` : null}
     </div>
-    ${digest ? html`<div style="display: flex; flex-direction: column; gap: 8px">${digest.text.split(/\n+/).filter((x) => x.trim()).map((line) => (/^\s*[-•]\s+/.test(line) ? html`<div style="display: flex; gap: 8px; font-size: 14px; line-height: 1.6"><span aria-hidden="true" style="color: var(--accent-text)">•</span><span style="min-width: 0; overflow-wrap: anywhere">${line.replace(/^\s*[-•]\s+/, '')}</span></div>` : html`<p style="margin: 0; font-size: 14px; line-height: 1.65; overflow-wrap: anywhere">${line}</p>`))}
+    ${digest ? html`<div style="display: flex; flex-direction: column; gap: 8px">${summaryText(digest.text).split(/\n+/).filter((x) => x.trim()).map((line) => (/^\s*[-•]\s+/.test(line) ? html`<div style="display: flex; gap: 8px; font-size: 14px; line-height: 1.6"><span aria-hidden="true" style="color: var(--accent-text)">•</span><span style="min-width: 0; overflow-wrap: anywhere">${line.replace(/^\s*[-•]\s+/, '')}</span></div>` : html`<p style="margin: 0; font-size: 14px; line-height: 1.65; overflow-wrap: anywhere">${line}</p>`))}
       <p style="margin: 0; font-size: 11px; color: var(--label)">Written by AI from ${fmtN(digest.videos)} video ${digest.videos === 1 ? 'summary' : 'summaries'}${digest.saved ? '; saved earlier' : ''}. Check the video before quoting it.</p></div>`
     : html`<p style="margin: 0; font-size: 13px; color: var(--muted)">${d.counts.summarised ? 'No briefing written for this set of videos yet. Writing one counts against the AI allowance (well under a cent).' : 'Summarise some videos first; the briefing is written from their summaries.'}</p>`}
   </section>
@@ -158,7 +158,7 @@ export function VideoNews() {
       ${job ? html`<span role="status" style="font-size: 13px; color: var(--muted)"><span class="spinner" style="display: inline-block; vertical-align: -2px; width: 12px; height: 12px"></span> ${fmtN(job.done)} of ${fmtN(job.total)}</span><button type="button" class="btn" onClick=${() => { stop.current = true; }}>Stop</button>`
         : waiting.length ? html`<button type="button" class="btn btn-cta" onClick=${all}>Summarise ${fmtN(waiting.length)} waiting</button>` : null}
     </div>
-    ${waiting.length && !job ? html`<p style="margin: 0; font-size: 11px; color: var(--label)">Each video counts against the AI allowance, roughly a fifth of a cent per minute of video. Video lengths are not known before they are read.</p>` : null}
+    ${waiting.length && !job ? html`<p style="margin: 0; font-size: 11px; color: var(--label)">Each video counts against the AI allowance, roughly a fifth of a credit per minute of video. Video lengths are not known before they are read.</p>` : null}
     ${!d.videos.length ? html`<${Empty} title="No videos from your programmes in this period" body="Try a longer period, or add programmes in Setup." />`
     : html`<div style="display: flex; flex-direction: column; gap: 12px">${d.videos.map((x) => { const st = STATE[x.state] || STATE.none; return html`<article style="display: flex; flex-wrap: wrap; gap: 14px; padding: 14px; border-radius: 16px; background: var(--surface2); border: 1px solid var(--border); min-width: 0">
         <a href=${safeUrl(x.url) || '#'} target="_blank" rel="noopener noreferrer" aria-label=${`Open on YouTube: ${x.title}`} style="flex: 0 0 168px; max-width: 100%; aspect-ratio: 16 / 9; border-radius: 12px; overflow: hidden; background: #000; display: block; position: relative">

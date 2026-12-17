@@ -1,11 +1,16 @@
 // API routes. Every input is validated here; DXT360 and OpenRouter are only called from the server.
 import crypto from 'node:crypto';
-import { createRouter, sendJson, readJson, HttpError, parseCookies, createRateLimiter } from './http.mjs';
+import { createRouter, sendJson, readJson, readFile, HttpError, parseCookies, createRateLimiter } from './http.mjs';
 import { CHANNELS } from './normalize.mjs';
 import { overview, influencers, rangeStart, RANGES, zonedParts } from './analytics.mjs';
 import { buildContext, SYSTEM_PROMPT } from './openrouter.mjs';
 import { REPORT_TEMPLATES } from './reports.mjs';
+import { cleanOutline, templatePages } from './deck/pages.mjs';
+import { aboutPicture, MAX_TEMPLATE_FILE } from './deck/index.mjs';
+import { editText, standingRequest, standingWording } from './deck/edit.mjs';
+import { planReport } from './deck/plan.mjs';
 import { buildXlsx } from './xlsx.mjs';
+import { dmy } from '../../public/text.mjs';
 import { createAvatarProxy } from './avatar.mjs';
 import { createUsage } from './usage.mjs';
 import { comparePeriods, periodBounds } from './compare.mjs';
@@ -41,7 +46,7 @@ const v = {
   },
 };
 
-export function createApi({ config, dxt, ai, store, cache, sync, log, hooks, gate, tagger, video, videoNews, lemon8, engage, accounts, sessions, shared }) {
+export function createApi({ checks, decks, config, dxt, ai, store, cache, sync, log, hooks, gate, tagger, video, videoNews, lemon8, engage, accounts, sessions, shared }) {
   const r = createRouter();
   // Campaigns come from DXT360. One removed in this app (to return its quota) is hidden everywhere and no longer
   // collected; DXT360 itself is not changed, and it can be restored.
@@ -53,28 +58,33 @@ export function createApi({ config, dxt, ai, store, cache, sync, log, hooks, gat
   const limits = () => ({ messages: Number(store.kvGet('quotaMessages')) || config.quotaMessages, campaigns: Number(store.kvGet('quotaCampaigns')) || config.quotaCampaigns });
   let quotaMemo = null;
   // Messages that count: every stored post that is still shown, i.e. not deleted, not from an excluded account,
-  // and belonging to at least one active campaign. So deleting, excluding or removing a campaign returns quota.
+  // and belonging to at least one active campaign, plus the comments read from the platforms for those posts. So
+  // deleting, excluding or removing a campaign returns quota. Returns { posts, comments }.
   function messagesUsed(activeIds) {
-    const key = `${sync.status(0).version}|${store.mentionCount()}|${store.deletedIds().size}|${store.excludedKeys().size}|${[...activeIds].join(',')}`;
+    const key = `${sync.status(0).version}|${store.mentionCount()}|${store.deletedIds().size}|${store.excludedKeys().size}|${store.commentRev()}|${[...activeIds].join(',')}`;
     if (quotaMemo?.key === key) return quotaMemo.used;
-    const used = visible(store.mentionsSince(0)).filter((m) => m.campaignIds.some((c) => activeIds.has(c))).length;
+    const posts = visible(store.mentionsSince(0)).filter((m) => m.campaignIds.some((c) => activeIds.has(c)));
+    const { by, both } = store.commentCounts();
+    const comments = by.size ? posts.reduce((n, m) => n + (by.has(m.id) ? (both.has(m.id) && engage ? engage.extraComments(m) : by.get(m.id)) : 0), 0) : 0;
+    const used = { posts: posts.length, comments };
     quotaMemo = { key, used };
     return used;
   }
   async function quota() {
     const active = await campaignsList(), lim = limits();
-    const used = messagesUsed(new Set(active.map((c) => c.id)));
+    const { posts, comments } = messagesUsed(new Set(active.map((c) => c.id))), used = posts + comments;
     const part = (u, l) => ({ used: u, limit: l, remaining: Math.max(0, l - u), percent: Math.round((u / l) * 1000) / 10, full: u >= l });
-    return { messages: part(used, lim.messages), campaigns: part(active.length, lim.campaigns), returned: { deletedPosts: store.deletedIds().size, removedCampaigns: removedIds().size }, collecting: used < lim.messages };
+    return { messages: { ...part(used, lim.messages), posts, comments }, campaigns: part(active.length, lim.campaigns), returned: { deletedPosts: store.deletedIds().size, removedCampaigns: removedIds().size }, collecting: used < lim.messages };
   }
   // The sync asks this before collecting: full means stop until space is freed.
+  const held = (ids) => { const u = messagesUsed(ids); return u.posts + u.comments; };
   let fullMemo = { at: 0, full: false };
   if (gate) gate.full = () => {
     if (Date.now() - fullMemo.at > 5_000) {
       // The time is stamped before the count: counting reads the sync status, which asks this gate again, and
       // without the stamp the two would call each other until the call stack ran out.
       fullMemo = { at: Date.now(), full: fullMemo.full };
-      try { const gone = removedIds(); const ids = new Set((cache.get('campaigns') || []).map((c) => c.id).filter((id) => !gone.has(id))); fullMemo = { at: Date.now(), full: ids.size ? messagesUsed(ids) >= limits().messages : false }; } catch (e) { log?.warn?.('quota check failed:', e.message); fullMemo = { at: Date.now(), full: false }; }
+      try { const gone = removedIds(); const ids = new Set((cache.get('campaigns') || []).map((c) => c.id).filter((id) => !gone.has(id))); fullMemo = { at: Date.now(), full: ids.size ? held(ids) >= limits().messages : false }; } catch (e) { log?.warn?.('quota check failed:', e.message); fullMemo = { at: Date.now(), full: false }; }
     }
     return fullMemo.full;
   };
@@ -146,7 +156,8 @@ export function createApi({ config, dxt, ai, store, cache, sync, log, hooks, gat
     const sort = SORTS.includes(q.sort) ? q.sort : 'newest';
     const at = v.at(q.at), today = at && at.hour !== undefined ? zonedParts(Date.now(), config.tz).date : null;
     const when = !at ? () => true : (m) => { if (!m.publishedAt) return false; const p = zonedParts(m.publishedAt, config.tz); return at.date ? p.date === at.date : p.date === today && p.hour === at.hour; };
-    const out = items.filter((m) => (channel === null || m.channelId === channel) && (!chans.length || chans.includes(m.channelId)) && (!sentiment || m.sentiment === sentiment) && when(m) && match(m));
+    const tag = checks && /^[a-z0-9]{6,16}$/.test(q.tag || '') ? q.tag : null;
+    const out = items.filter((m) => (channel === null || m.channelId === channel) && (!chans.length || chans.includes(m.channelId)) && (!sentiment || m.sentiment === sentiment) && (!tag || checks.hasTag(m.id, tag)) && when(m) && match(m));
     const cmp = {
       newest: (a, b) => (b.publishedAt || '').localeCompare(a.publishedAt || ''),
       oldest: (a, b) => (a.publishedAt || '').localeCompare(b.publishedAt || ''),
@@ -260,7 +271,7 @@ export function createApi({ config, dxt, ai, store, cache, sync, log, hooks, gat
   r.post('/api/usage/budget', async (req, res) => {
     const b = await readJson(req);
     const n = Number(b.budgetUsd);
-    if (!Number.isFinite(n) || n < 0.5 || n > 10000) throw new HttpError(400, 'Set an allowance between $0.50 and $10,000');
+    if (!Number.isFinite(n) || n < 0.5 || n > 10000) throw new HttpError(400, 'Set an allowance between 50 and 1,000,000 credits');
     usage.setBudget(Math.round(n * 100) / 100);
     sendJson(res, 200, usage.summary());
   });
@@ -323,7 +334,7 @@ export function createApi({ config, dxt, ai, store, cache, sync, log, hooks, gat
   });
 
   // A followed post carries its follow, so lists can show a badge (the stored record itself is not changed).
-  const withFollow = (m) => { const f = engage?.followOf(m.id); return f ? { ...m, follow: f } : m; };
+  const withFollow = (m) => { const f = engage?.followOf(m.id), g = checks?.tagsOf(m.id) || []; return f || g.length ? { ...m, ...(f ? { follow: f } : {}), ...(g.length ? { ownTags: g } : {}) } : m; };
 
   // ---- update engagement, retrieve comments, follow (My Data, one post or a selection). The page sends a
   // selection in small batches, so each answer comes back quickly and progress can be shown.
@@ -349,7 +360,7 @@ export function createApi({ config, dxt, ai, store, cache, sync, log, hooks, gat
     if (b.restart === true) engage.restartSpend();
     if (b.capUsd !== undefined) {
       const cap = Number(b.capUsd);
-      if (b.capUsd === null || b.capUsd === '' || !Number.isFinite(cap) || cap < 0 || cap > 10000) throw new HttpError(400, 'Set a spend cap between $0 and $10,000');
+      if (b.capUsd === null || b.capUsd === '' || !Number.isFinite(cap) || cap < 0 || cap > 10000) throw new HttpError(400, 'Set a limit between 0 and 1,000,000 credits');
       engage.setCap(Math.round(cap * 100) / 100);
     }
     sendJson(res, 200, engage.status());
@@ -452,7 +463,7 @@ export function createApi({ config, dxt, ai, store, cache, sync, log, hooks, gat
     const names = new Map(ds.campaigns.map((c) => [c.id, c.name]));
     const base = (v.text(query.name, 120, 'File name') || `DXT360 mentions ${range}`).replace(/[^\p{L}\p{N} ._-]+/gu, '').trim() || 'export';
     const rows = items.map((m) => {
-      const local = m.publishedAt ? (() => { const p = zonedParts(m.publishedAt, config.tz); return `${p.date} ${p.time}`; })() : '';
+      const local = m.publishedAt ? (() => { const p = zonedParts(m.publishedAt, config.tz); return `${dmy(p.date)} ${p.time}`; })() : '';
       return [local, m.channel, m.author, m.handle, m.title, m.textLen > (m.text || '').length ? (store.fullText(m.id) ?? m.text) : m.text, m.url, m.sentiment, m.campaignIds.map((id) => names.get(id) || id).join('; '),
         m.metrics.reach, m.metrics.engagement, m.metrics.followers, m.metrics.views, m.metrics.likes, m.metrics.comments, m.metrics.shares, m.metrics.adValue, m.metrics.prValue];
     });
@@ -695,7 +706,7 @@ export function createApi({ config, dxt, ai, store, cache, sync, log, hooks, gat
           { role: 'user', content: `${pointContext(pts, campaigns)}\n\n${langLine(b.lang)}\nThis is ${what} in the ${unit}. Write ONE paragraph of 45 to 65 words, in at most three sentences, no heading, no list, no preamble. Count the words: more than 65 is too long, so leave out the least important detail to stay within it. Name the two or three key topics concretely (what happened, which product or issue), and the authors or outlets driving them, with their counts from <stats>.${kind === 'positive' || kind === 'negative' ? ` Explain what made the tone ${kind}.` : ''} Use only <stats> and <posts>; do not invent causes.` },
         ],
       });
-      await usage.record({ action: 'peak', label: `Peak summary · ${kind} ${range === 'today' ? `${key}:00` : key}`, model: r2.model, usage: r2.usage });
+      await usage.record({ action: 'peak', label: `Peak summary · ${kind} ${range === 'today' ? `${key}:00` : dmy(key)}`, model: r2.model, usage: r2.usage });
       const text = r2.cut ? '' : r2.text.replace(/^#+\s.*$/gm, '').replace(/\s+/g, ' ').trim();
       if (!text) throw new HttpError(502, 'The AI summary came back incomplete; the summary from the data is shown');
       store.putSummary(pkey, 'peak', { ...sp, key, kind, params, series }, { text });
@@ -705,21 +716,173 @@ export function createApi({ config, dxt, ai, store, cache, sync, log, hooks, gat
   }, { ai: true });
 
   // ---- reports (AI-written from a template)
-  r.get('/api/reports/templates', async (req, res) => sendJson(res, 200, { templates: REPORT_TEMPLATES.filter((x) => !x.hidden).map(({ id, name, description }) => ({ id, name, description })) }));
-  r.get('/api/reports', async (req, res) => sendJson(res, 200, { reports: store.listReports() }));
+  // Each template comes with its pages and, when one was saved, the outline to start from.
+  const outlines = () => { try { return JSON.parse(store.kvGet('reportOutlines') || '{}') || {}; } catch { return {}; } };
+  const who = (req) => sessions?.verify?.(parseCookies(req)[sessions.cookieName]) || null;
+  r.get('/api/reports/templates', async (req, res) => { const saved = outlines(), brand = decks.brandLook('your brand').name; sendJson(res, 200, { templates: REPORT_TEMPLATES.filter((x) => !x.hidden).map(({ id, name, description, deck }) => ({ id, name, description, deck: Boolean(deck), pages: templatePages(id, brand), outline: saved[id] || null })) }); });
+  r.post('/api/reports/outline', async (req, res) => {
+    const b = await readJson(req), tpl = REPORT_TEMPLATES.find((t) => t.id === b.template && t.deck); if (!tpl) throw new HttpError(400, 'Pick a report template');
+    const all = outlines(), o = cleanOutline(tpl.id, b.outline); if (o) all[tpl.id] = o; else delete all[tpl.id];
+    store.kvSet('reportOutlines', JSON.stringify(all)); sendJson(res, 200, { outline: o });
+  });
+  // "Create with the agent": a plan for a new report from a description, or a change to the plan on the page.
+  r.post('/api/ai/report-plan', async (req, res) => {
+    const b = await readJson(req), prompt = v.text(b.prompt, 1500, 'Request').trim(); if (!prompt) throw new HttpError(400, 'Say what the report is for');
+    const own = decks.brandLook('your brand').name, types = REPORT_TEMPLATES.filter((x) => x.deck && !x.hidden).map((x) => ({ ...x, pages: templatePages(x.id, own) })), t = decks.templates(), looks = { default: t.default, list: t.templates.map(({ id, name }) => ({ id, name })) };
+    const c = b.current, kind = types.find((x) => x.id === c?.template), current = kind ? { template: kind.id, range: ['today', '7d', '30d'].includes(c.range) ? c.range : '7d', title: v.text(c.title, 140, 'Title'), look: v.text(c.look, 40, 'Template'), outline: cleanOutline(kind.id, c.outline) || kind.pages.map((p) => ({ id: p.id })) } : null;
+    usage.guard(); let costUsd = 0;
+    const camps = await campaignsWithRoles(), out = await planReport({ ai, config, prompt, current, types, looks, brand: own, rivals: camps.filter((x) => x.role === 'competitor').map((x) => x.name), languageName: LANG_NAMES[v.lang(b.lang)],
+      record: async (o) => { costUsd += await usage.record({ action: 'report-edit', label: 'New report (plan)', model: o.model, usage: o.usage }) || 0; } });
+    sendJson(res, 200, { ...out, costUsd });
+  }, { ai: true });
+  // Standing changes: requests to the report agent that the client made permanent. Every new report gets them, in this order.
+  const MAX_STANDING = 10, standing = () => { try { const l = JSON.parse(store.kvGet('reportStanding') || '[]'); return Array.isArray(l) ? l : []; } catch { return []; } };
+  const saveStanding = (l) => store.kvSet('reportStanding', JSON.stringify(l));
+  r.get('/api/reports/standing', async (req, res) => sendJson(res, 200, { standing: standing(), max: MAX_STANDING }));
+  r.post('/api/reports/standing', async (req, res) => {
+    const b = await readJson(req), text = v.text(b.text, 400, 'Change').replace(/\s+/g, ' ').trim(), l = standing(); if (!text) throw new HttpError(400, 'Say what to change in every new report');
+    if (l.some((x) => x.text.toLowerCase() === text.toLowerCase())) throw new HttpError(409, 'Every new report already gets this change');
+    if (l.length >= MAX_STANDING) throw new HttpError(400, `Up to ${MAX_STANDING} changes can apply to every new report. Remove one first.`);
+    const x = { id: crypto.randomUUID().slice(0, 8), text, revision: Number.isInteger(b.revision) ? b.revision : null, by: who(req), at: Date.now() };
+    saveStanding([...l, x]); sendJson(res, 201, { standing: x });
+  });
+  r.delete('/api/reports/standing/:id', async (req, res, { params }) => { const l = standing(), next = l.filter((x) => x.id !== params.id); if (next.length === l.length) throw new HttpError(404, 'That change was already removed'); saveStanding(next); sendJson(res, 200, { removed: true }); });
+  // The app has one account, so a report made before its author was kept was made by that account too.
+  const author = (x) => x || config.loginUser;
+  r.get('/api/reports', async (req, res) => sendJson(res, 200, { reports: store.listReports().map((x) => ({ ...x, params: { ...x.params, by: author(x.params.by) }, revisedBy: x.revisions ? author(x.revisedBy) : null })) }));
   r.get('/api/reports/:id', async (req, res, { params }) => {
     const rep = store.getReport(params.id);
     if (!rep) throw new HttpError(404, 'Report not found');
-    sendJson(res, 200, { report: rep });
+    // A deck sends its words as text; its pages come from /deck.
+    sendJson(res, 200, { report: rep.params.format === 'deck' ? { ...rep, body: decks.asText(rep) } : rep });
+  });
+
+  // ---- report decks: pages for the app and the PDF, PowerPoint and Google Slides files
+  const deckReport = (id) => { const rep = store.getReport(id); if (!rep || rep.params.format !== 'deck') throw new HttpError(404, 'Report not found'); return rep; };
+  r.get('/api/reports/:id/deck', async (req, res, { params }) => { const rep = deckReport(params.id); sendJson(res, 200, { id: rep.id, title: rep.title, ...decks.view(rep) }); });
+  r.get('/api/reports/:id/cover', async (req, res, { params }) => { const rep = deckReport(params.id); sendJson(res, 200, { id: rep.id, ...decks.cover(rep) }); });
+  r.get('/api/reports/:id/asset/:key', async (req, res, { params }) => {
+    const a = store.reportAsset(deckReport(params.id).id, params.key);
+    if (!a || a.type === 'json') throw new HttpError(404, 'Picture not found');
+    res.writeHead(200, { 'Content-Type': a.type === 'png' ? 'image/png' : 'image/jpeg', 'Content-Length': a.body.length, 'Cache-Control': 'private, max-age=86400', 'Content-Security-Policy': "default-src 'none'", 'Content-Disposition': 'inline' });
+    res.end(a.body);
+  });
+  r.get('/api/reports/:id/deck.pptx', async (req, res, { params, query }) => {
+    const rep = deckReport(params.id), forSlides = query.for === 'slides', buf = decks.file(rep, forSlides);
+    const base = `${rep.title}${forSlides ? ' (Google Slides)' : ''}`.replace(/[^\p{L}\p{N} ._()–-]+/gu, '').replace(/\s+/g, ' ').trim() || 'Report';
+    res.writeHead(200, { 'Content-Type': 'application/vnd.openxmlformats-officedocument.presentationml.presentation', 'Content-Disposition': attachment(base.replace(/[^\x20-\x7E]/g, '-'), 'pptx').replace(/filename\*=.*/, `filename*=UTF-8''${encodeURIComponent(base)}.pptx`), 'Content-Length': buf.length, 'Cache-Control': 'no-store' });
+    res.end(buf);
+  });
+  // The posts behind a deck: the own brand and its competitors, over the period and the one before it.
+  async function deckData(range) {
+    const all = await campaignsWithRoles(), own = all.find((c) => c.role === 'own');
+    if (!own) throw new HttpError(400, 'Set which campaign is your brand first: Setup, Campaigns');
+    const P = decks.period(range); sync.ensure(P.prevStart);
+    const items = visible(store.mentionsSince(P.prevStart)).filter((m) => m.publishedAt && Date.parse(m.publishedAt) < P.end * 1000);
+    const of = (id) => items.filter((m) => m.campaignIds.includes(id));
+    return { P, own: { id: own.id, name: own.name, posts: of(own.id) }, rivals: all.filter((c) => c.role === 'competitor').map((c) => ({ id: c.id, name: c.name, posts: of(c.id) })), sync: sync.status(P.prevStart) };
+  }
+  // What the report will cover and look like, for the New report page. No AI.
+  r.get('/api/report-setup', async (req, res, { query }) => {
+    const d = await deckData(v.range(query.range)), look = decks.brandLook(d.own.name);
+    const n = (l) => { const c = l.filter((m) => Date.parse(m.publishedAt) >= d.P.start * 1000); return { mentions: c.length, before: l.length - c.length }; };
+    sendJson(res, 200, { brand: { name: look.name, color: look.color, hasLogo: Boolean(look.logo), saved: look.saved }, own: { name: d.own.name, ...n(d.own.posts) }, rivals: d.rivals.map((x) => ({ name: x.name, ...n(x.posts) })),
+      period: { from: new Date(d.P.start * 1000).toISOString(), to: new Date(d.P.end * 1000 - 1000).toISOString(), days: d.P.days }, covers: decks.coverChoices(d.own.name, d.own.posts), complete: d.sync.complete });
+  });
+
+  // ---- the brand look of reports: name, colour and logo
+  r.get('/api/brand', async (req, res) => { const own = (await campaignsWithRoles()).find((c) => c.role === 'own'), l = decks.brandLook(own?.name); sendJson(res, 200, { name: l.name, color: l.color, hasLogo: Boolean(l.logo), saved: l.saved, own: own?.name || null }); });
+  const sendPicture = (res, a) => { if (!a) throw new HttpError(404, 'No picture'); res.writeHead(200, { 'Content-Type': a.mime, 'Content-Length': a.body.length, 'Cache-Control': 'no-store', 'Content-Security-Policy': "default-src 'none'", 'Content-Disposition': 'inline' }); res.end(a.body); };
+  r.get('/api/brand/logo', async (req, res) => sendPicture(res, decks.brandLook('').logo));
+  r.get('/api/brand/suggestion', async (req, res) => { const d = await deckData('30d'); sendPicture(res, await decks.suggestLogo(d.own.name, d.own.posts)); });
+  r.post('/api/brand', async (req, res) => { decks.saveBrand(await readJson(req, 450 * 1024)); sendJson(res, 200, { saved: true }); });
+  // ---- report templates: PowerPoint files and Google Slides links whose look reports can take
+  r.get('/api/report-templates', async (req, res) => sendJson(res, 200, decks.templates()));
+  r.post('/api/report-templates', async (req, res) => {
+    if ((req.headers['content-type'] || '').startsWith('application/json')) {
+      const { url } = await readJson(req), f = await decks.fetchSlides(v.text(url, 500, 'Link').trim()); return sendJson(res, 201, { id: decks.addTemplate(f.buf, { name: f.name, source: 'google', url: f.url, user: who(req) }) });
+    }
+    let name = ''; try { name = decodeURIComponent(String(req.headers['x-file-name'] || '')).slice(0, 200); } catch { /* keep it empty */ }
+    if (/\.(ppt|pps|key|odp|pdf)$/i.test(name)) throw new HttpError(400, 'Save the file as .pptx first, then upload that');
+    const buf = await readFile(req, MAX_TEMPLATE_FILE, 'This file is over 60 MB. Remove some pictures from it first.'); if (!buf.length) throw new HttpError(400, 'Pick a PowerPoint file');
+    sendJson(res, 201, { id: decks.addTemplate(buf, { name, source: 'file', url: null, user: who(req) }) });
+  });
+  // The template new reports start with: { id }, or { report } for the one a report uses now.
+  r.post('/api/report-template-default', async (req, res) => { const b = await readJson(req), id = b.report ? decks.view(deckReport(String(b.report))).template.id : v.text(b.id, 40, 'Template'); decks.setTemplateDefault(id); sendJson(res, 200, { default: id }); });
+  r.post('/api/report-templates/:id', async (req, res, { params }) => { const b = await readJson(req); if (b.tones) decks.setTones(params.id, b.tones); else decks.changeTemplate(params.id, { name: b.name, color: b.color }); sendJson(res, 200, { saved: true }); });
+  r.delete('/api/report-templates/:id', async (req, res, { params }) => sendJson(res, 200, { removed: decks.removeTemplate(params.id) }));
+  r.get('/api/report-templates/:id/preview', async (req, res, { params, query }) => sendJson(res, 200, decks.templatePreview(params.id, { title: v.text(query.title, 60, 'Title') || undefined, period: v.text(query.period, 60, 'Period') || undefined })));
+  r.get('/api/report-templates/:id/asset/:key', async (req, res, { params }) => { const a = decks.templateAsset(params.id, params.key); sendPicture(res, a && a.type !== 'json' ? { ...a, mime: a.type === 'png' ? 'image/png' : 'image/jpeg' } : null); });
+  r.post('/api/reports/:id/template', async (req, res, { params }) => {
+    const b = await readJson(req), rep = deckReport(params.id); if (editing.has(rep.id)) throw new HttpError(409, 'A change is being made to this report. Wait until it is done.');
+    const t = decks.retemplate(rep, v.text(b.id, 40, 'Template'));
+    store.reviseReport(rep.id, { user: who(req), prompt: `Use the template “${t.name}”`, reply: `The report now uses “${t.name}”. Its words and figures are the same.`, changes: [`Changed the template to “${t.name}”`], refused: [], before: t.before, title: rep.title, body: t.body, assets: t.assets });
+    sendJson(res, 200, { changed: true });
   });
   r.delete('/api/reports/:id', async (req, res, { params }) => sendJson(res, 200, { removed: store.deleteReport(params.id) }));
+
+  // ---- the report agent: a request in plain words changes this one report, never the template. Progress is streamed.
+  const editing = new Set();
+  const anyReport = (id) => { const rep = store.getReport(id); if (!rep) throw new HttpError(404, 'Report not found'); return rep; };
+  r.get('/api/reports/:id/revisions', async (req, res, { params }) => { const l = standing(); sendJson(res, 200, { revisions: store.reportRevisions(anyReport(params.id).id).map((x) => ({ ...x, rule: l.find((y) => y.revision === x.id)?.id || null })) }); });
+  // The wording of a change as it would be asked of every new report. Nothing is kept until the client saves it.
+  r.post('/api/reports/:id/wording', async (req, res, { params }) => {
+    const b = await readJson(req), rep = anyReport(params.id), x = Number.isInteger(b.revision) ? store.revision(rep.id, b.revision) : null; if (!x?.before) throw new HttpError(404, 'That change was not found');
+    if (x.wording) return sendJson(res, 200, x.wording);
+    usage.guard();
+    const pages = rep.params.format === 'deck' ? decks.pageNames(rep, x.before) : [];
+    const w = await standingWording({ ai, config, prompt: x.prompt, changes: x.changes, pages, record: (label, o) => usage.record({ action: 'report-edit', label: `Permanent change (${label})`, model: o.model, usage: o.usage }) });
+    store.setRevisionWording(x.id, w); sendJson(res, 200, w);
+  }, { ai: true });
+  r.post('/api/reports/:id/undo', async (req, res, { params }) => {
+    const rep = anyReport(params.id), last = store.lastRevision(rep.id); if (editing.has(rep.id)) throw new HttpError(409, 'A change is being made to this report. Wait until it is done.');
+    if (!last) throw new HttpError(400, 'There is nothing to undo');
+    store.undoRevision(rep.id, last.id, { title: last.before.title, body: last.before.text ?? decks.restore(rep, last.before) }); sendJson(res, 200, { undone: last.id });
+  });
+  r.post('/api/reports/:id/edit', async (req, res, { params }) => {
+    const b = await readJson(req), rep = anyReport(params.id), prompt = v.text(b.prompt, 1500, 'Request').trim(), deck = rep.params.format === 'deck';
+    if (!prompt) throw new HttpError(400, 'Say what to change');
+    if (editing.has(rep.id)) throw new HttpError(409, 'A change is already being made to this report. Wait until it is done.');
+    usage.guard(); editing.add(rep.id);
+    const ctl = new AbortController(); res.on('close', () => ctl.abort());
+    let send = () => {};
+    try {
+      const history = store.reportRevisions(rep.id, 6).filter((x) => !x.undone), languageName = LANG_NAMES[v.lang(rep.params.lang)];
+      let covers = []; if (deck && aboutPicture(prompt)) { const d = await deckData('30d'); covers = decks.coverChoices(d.own.name, d.own.posts, 20); }
+      res.writeHead(200, { 'Content-Type': 'text/event-stream; charset=utf-8', 'Cache-Control': 'no-store', Connection: 'keep-alive', 'X-Accel-Buffering': 'no' });
+      send = (event, data) => { if (!ctl.signal.aborted) res.write(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`); };
+      const step = (name) => send('step', { name }); step('reading');
+      let cost = 0; const record = async (label, o) => { const c = await usage.record({ action: 'report-edit', label: `Report change (${label})`, model: o.model, usage: o.usage }); cost += c || 0; return c; };
+      const common = { prompt, history, languageName, record, step, signal: ctl.signal };
+      const out = deck ? await decks.edit({ rep, page: v.text(b.page, 40, 'Page') || null, covers, ...common }) : await editText({ ai, config, text: rep.body, title: rep.title, ...common }).then((o) => ({ ...o, before: { title: rep.title, text: rep.body } }));
+      // Stopped by the user while the last answer was on its way: leave the report as it was.
+      if (ctl.signal.aborted) return;
+      step('saving');
+      const changed = out.changes.length > 0 && out.body !== null && store.getReport(rep.id) !== null;
+      store.reviseReport(rep.id, { user: who(req), prompt, reply: out.reply, changes: out.changes, refused: out.refused, before: changed ? out.before : null, title: out.title || rep.title, body: out.body, assets: out.assets, cost });
+      send('done', { changed, page: out.page || null });
+    } catch (e) {
+      if (!res.headersSent) throw e;
+      if (!ctl.signal.aborted) { log.warn('report change failed', e.message, e.detail || ''); send('error', { message: e.status ? e.message : 'The change could not be made. The report is as it was.' }); }
+    } finally { editing.delete(rep.id); if (res.headersSent) res.end(); }
+  }, { ai: true });
   r.post('/api/reports', async (req, res) => {
     const b = await readJson(req);
     const tpl = REPORT_TEMPLATES.find((t) => t.id === b.template);
     if (!tpl) throw new HttpError(400, 'Pick a report template');
+    if (tpl.deck) {
+      const range = v.range(b.range), d = await deckData(range);
+      usage.guard();
+      const out = await decks.generate({ kind: tpl.id, own: d.own, rivals: d.rivals, range, languageName: LANG_NAMES[v.lang(b.lang)], brandNote: await brandLine(), coverId: v.text(b.cover, 100, 'Cover'), outline: cleanOutline(tpl.id, b.outline), template: v.text(b.look, 40, 'Template') || null, standing: standing(),
+        typeOf: accounts.typeOf, record: (step, o) => usage.record({ action: 'report', label: `Report · ${tpl.name} (${step})`, model: o.model, usage: o.usage }) });
+      const title = v.text(b.title, 140, 'Title') || out.renamed || `${out.body.theme.name} ${out.title}, ${out.body.facts.period.label}`;
+      const id = store.addReport({ title, template: tpl.id, params: { format: 'deck', range, campaigns: [d.own.name, ...d.rivals.map((x) => x.name)], total: out.total, sample: out.total, lang: v.lang(b.lang), filters: null, by: who(req), ...(out.missing.length ? { missing: out.missing } : {}), ...(out.standing.length ? { standing: out.standing } : {}) }, body: JSON.stringify(out.body), model: out.model, assets: out.assets });
+      return sendJson(res, 201, { report: { id, title, params: { format: 'deck' } }, saved: false });
+    }
     const c = await aiContext(b);
     if (!c.items.length) throw new HttpError(400, 'No mentions match these filters, so there is nothing to report on');
-    const mk = tpl.id === 'mydata' ? summaryKey('mydata-report', c, b) : null;
+    const mk = tpl.id === 'mydata' ? summaryKey('mydata-report', c, b) : null, rules = standing();
+    if (mk && rules.length) mk.key += `:${crypto.createHash('sha256').update(JSON.stringify(rules.map((x) => x.text))).digest('hex').slice(0, 16)}`; // made with other standing changes: not the same report
     if (mk && !b.refresh) {
       const prev = store.getSummary(mk.key);
       const rep = prev && store.getReport(prev.body.reportId);
@@ -735,13 +898,19 @@ export function createApi({ config, dxt, ai, store, cache, sync, log, hooks, gat
       ],
     });
     await usage.record({ action: tpl.id === 'mydata' ? 'mydata-report' : 'report', label: tpl.id === 'mydata' ? 'My Data summary report' : `Report · ${tpl.name}`, model: out.model, usage: out.usage });
-    const id = store.addReport({ title, template: tpl.id, params: { range: c.range, campaigns: c.ds.campaigns.map((x) => x.name), total: c.items.length, sample: c.sampleSize, lang: v.lang(b.lang), filters: c.filterText }, body: out.text, model: out.model });
+    const done = []; let body = out.text;
+    for (const rule of rules) {
+      let cost = 0; const record = async (label, o) => { const x = await usage.record({ action: 'report-edit', label: `Standing change (${label})`, model: o.model, usage: o.usage }); cost += x || 0; return x; };
+      try { const o = await editText({ ai, config, text: body, title, prompt: standingRequest(rule.text), languageName: LANG_NAMES[v.lang(b.lang)], record }); if (o.body) body = o.body; done.push({ id: rule.id, text: rule.text, changes: o.changes, refused: o.refused, reply: o.reply, costUsd: cost }); }
+      catch (e) { log.warn('standing change failed', e.message); done.push({ id: rule.id, text: rule.text, changes: [], refused: [], failed: true, costUsd: cost }); }
+    }
+    const id = store.addReport({ title, template: tpl.id, params: { range: c.range, campaigns: c.ds.campaigns.map((x) => x.name), total: c.items.length, sample: c.sampleSize, lang: v.lang(b.lang), filters: c.filterText, by: who(req), ...(done.length ? { standing: done } : {}) }, body, model: out.model });
     if (mk) store.putSummary(mk.key, 'mydata-report', mk.params, { reportId: id });
     sendJson(res, 201, { report: store.getReport(id), saved: false });
   }, { ai: true });
 
   // ---- API keys (managed from Setup; the public API and the AI connector authenticate with them)
-  r.get('/api/keys', async (req, res) => sendJson(res, 200, { keys: store.listApiKeys(), endpoints: ENDPOINTS.map(([method, path, about]) => ({ method, path, about })), maxMessages: MAX_MESSAGES }));
+  r.get('/api/keys', async (req, res) => sendJson(res, 200, { keys: store.listApiKeys(), endpoints: ENDPOINTS.map(([method, path, about]) => ({ method, path, about })), maxMessages: MAX_MESSAGES, tools: connector.TOOLS.map((t) => t.name) }));
   r.post('/api/keys', async (req, res) => {
     const b = await readJson(req);
     const name = v.text(b.name, 60, 'Name');
@@ -772,12 +941,18 @@ export function createApi({ config, dxt, ai, store, cache, sync, log, hooks, gat
     tagger?.kick();
     sendJson(res, 200, { range, ...aggregateObjects(items, store.tags(), { limit: v.int(query.limit, 80, 1, 200) }), tagging: tagger?.status() || null, meta: meta(ds, items.length) });
   });
+  // ---- post checks: AI Noise, AI sentiment and own tags, each with prompts the user can write
+  const checkJob = (p) => { if (!checks?.jobs.includes(p)) throw new HttpError(404, 'No such check'); return p; };
+  r.get('/api/checks/:job', async (req, res, { params }) => { const j = checkJob(params.job); checks.kick(); sendJson(res, 200, checks.status(j)); });
+  r.post('/api/checks/:job', async (req, res, { params }) => { const j = checkJob(params.job); checks.set(j, await readJson(req, 64 * 1024)); sendJson(res, 200, checks.status(j)); });
+  r.post('/api/checks/:job/restore', async (req, res, { params }) => { if (checkJob(params.job) !== 'noise') throw new HttpError(404, 'Only noise can be restored'); const n = checks.restoreRule(String((await readJson(req)).rule || '')); sendJson(res, 200, { restored: n, ...checks.status('noise') }); });
+  r.post('/api/ai/checks/:job/try', async (req, res, { params }) => { const j = checkJob(params.job), b = await readJson(req, 64 * 1024); sendJson(res, 200, { posts: await checks.trial(j, b.items) }); }, { ai: true });
   r.get('/api/tagging', async (req, res) => sendJson(res, 200, tagger ? tagger.status() : { enabled: false }));
   r.post('/api/tagging', async (req, res) => {
     const b = await readJson(req);
     if (!tagger) throw new HttpError(503, 'Tagging is not available');
     const cap = b.capUsd === undefined ? undefined : Number(b.capUsd);
-    if (cap !== undefined && (!Number.isFinite(cap) || cap < 0 || cap > 10000)) throw new HttpError(400, 'Set a spend cap between $0 and $10,000');
+    if (cap !== undefined && (!Number.isFinite(cap) || cap < 0 || cap > 10000)) throw new HttpError(400, 'Set a limit between 0 and 1,000,000 credits');
     if (b.window !== undefined && !['today', '7d', '30d'].includes(b.window)) throw new HttpError(400, 'Pick today, 7d or 30d');
     tagger.set({ enabled: typeof b.enabled === 'boolean' ? b.enabled : undefined, capUsd: cap, window: b.window });
     sendJson(res, 200, tagger.status());
@@ -875,7 +1050,7 @@ export function createApi({ config, dxt, ai, store, cache, sync, log, hooks, gat
     if (!videoNews) throw new HttpError(503, 'Video news is not available');
     const b = await readJson(req);
     const cap = b.capUsd === undefined ? undefined : Number(b.capUsd);
-    if (cap !== undefined && (!Number.isFinite(cap) || cap < 0 || cap > 10000)) throw new HttpError(400, 'Set a spend cap between $0 and $10,000');
+    if (cap !== undefined && (!Number.isFinite(cap) || cap < 0 || cap > 10000)) throw new HttpError(400, 'Set a limit between 0 and 1,000,000 credits');
     videoNews.set({ enabled: typeof b.enabled === 'boolean' ? b.enabled : undefined, capUsd: cap, lang: b.lang === undefined ? undefined : v.lang(b.lang) });
     sendJson(res, 200, videoNews.status());
   });
@@ -957,7 +1132,7 @@ ${lines.join('\n')}
     sendJson(res, 200, { ...out, deliveries: store.deliveries(30) });
   });
 
-  registerPublicApi(r, { store, config, cache, sync, dataset, visible, campaignsWithRoles, comparison, validate: v });
+  const connector = registerPublicApi(r, { store, config, cache, sync, dataset, visible, campaignsWithRoles, comparison, validate: v });
 
   return r;
 }

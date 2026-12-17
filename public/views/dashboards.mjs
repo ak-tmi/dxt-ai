@@ -1,6 +1,6 @@
 // Custom dashboards: a builder (describe it, or let the agent interview you about objective and background)
 // with a live preview on real data, and the saved dashboard view with an edit mode.
-import { html, useApp, useData, api, qs, fmtN, fmtCompact, pct, useState, useEffect, useRef, useOutside, CHANNELS, CHANNEL_COLOR, SENT_TONE, safeUrl, useNarrow } from '../lib.mjs';
+import { html, useApp, useData, api, qs, fmtN, fmtCompact, pct, useState, useEffect, useRef, useOutside, CHANNELS, CHANNEL_COLOR, SENT_TONE, safeUrl, useNarrow, summaryText } from '../lib.mjs';
 import { Loading, ErrorBox, Avatar, CampTag, DataNote, PostTime, LangTag } from '../components.mjs';
 import { DashTabs } from '../header.mjs';
 import { createThrottle, runThrottled } from '../pool.mjs';
@@ -115,7 +115,7 @@ function PointBox({ head, tone, stat, fallback, req, left, top, aiOn }) {
   return html`<div role="tooltip" style=${`position: absolute; ${flip ? `right: ${100 - left}%` : `left: ${left}%`}; top: ${top}%; transform: translate(${flip ? '-10px' : '10px'}, ${top > 50 ? 'calc(-100% - 6px)' : '6px'}); z-index: 5; width: 300px; max-width: 80vw; padding: 11px 13px; border-radius: 14px; border: 1px solid var(--border); background: var(--pop); box-shadow: var(--glass-shadow); font-size: 12px; line-height: 1.5; pointer-events: none`}>
     <div style="display: flex; align-items: center; gap: 6px; font-weight: 700"><span style=${`color: ${tone}`}>${head}</span></div>
     <div style="margin-top: 2px; color: var(--muted); font-variant-numeric: tabular-nums">${stat}</div>
-    <p style="margin: 7px 0 0; font-size: 13px; line-height: 1.55; color: var(--text)">${ai.text || fallback}</p>
+    <p style="margin: 7px 0 0; font-size: 13px; line-height: 1.55; color: var(--text)">${summaryText(ai.text || fallback)}</p>
     <div style="margin-top: 6px; display: flex; align-items: center; gap: 6px; font-size: 11px; color: var(--label)">
       ${ai.loading ? html`<span class="spinner" style="width: 11px; height: 11px; border-width: 1.5px"></span>Writing the summary…` : ai.text ? 'AI summary of the posts at this point' : ai.error ? `Summary from the data (${ai.error.message})` : 'Summary from the data'}
     </div>

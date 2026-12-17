@@ -59,12 +59,29 @@ export function useData(path, deps = []) {
   return { ...state, reload: useCallback(() => setTick((t) => t + 1), []) };
 }
 
+// Max height for a sticky panel: from where it sits on screen to the bottom of the window, kept up to date on
+// scroll and resize, so a panel that starts lower down the page still fits.
+export function useFitHeight(ref, deps = []) {
+  const [h, setH] = useState(null);
+  useEffect(() => {
+    // Measured right in the handler (cheap; React skips the update when the value is unchanged).
+    const fit = () => { const el = ref.current; if (el) setH(Math.max(260, Math.floor(innerHeight - Math.max(16, el.getBoundingClientRect().top) - 16))); };
+    fit();
+    addEventListener('scroll', fit, { passive: true }); addEventListener('resize', fit);
+    return () => { removeEventListener('scroll', fit); removeEventListener('resize', fit); };
+  }, deps);
+  return h;
+}
+
 // Server-sent events over POST (the chat endpoint streams text chunks).
 export async function streamChat(body, opts) {
   try { return await streamChatRaw(body, opts); } finally { aiUsed(); }
 }
-async function streamChatRaw(body, { onMeta, onChunk, signal }) {
-  const res = await fetch('/api/ai/chat', { method: 'POST', signal, credentials: 'same-origin', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+const streamChatRaw = (body, { onMeta, onChunk, signal }) => streamEvents('/api/ai/chat', body, { signal, on: (ev, d) => { if (ev === 'meta') onMeta?.(d); else if (ev === 'chunk') onChunk(d.t); } });
+// Any route that answers with server-sent events; an "error" event is thrown.
+export async function streamEvents(path, body, { on, signal }) {
+  const res = await fetch(path, { method: 'POST', signal, credentials: 'same-origin', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+  if (res.status === 401) dispatchEvent(new Event('signed-out'));
   if (!res.ok) { const d = await res.json().catch(() => ({})); throw new ApiError(d.error || `Request failed (${res.status})`, res.status); }
   const reader = res.body.getReader();
   const dec = new TextDecoder();
@@ -80,9 +97,8 @@ async function streamChatRaw(body, { onMeta, onChunk, signal }) {
       const data = /^data: (.*)$/m.exec(block)?.[1];
       if (!ev || !data) continue;
       const d = JSON.parse(data);
-      if (ev === 'meta') onMeta?.(d);
-      else if (ev === 'chunk') onChunk(d.t);
-      else if (ev === 'error') throw new ApiError(d.message, 502);
+      if (ev === 'error') throw new ApiError(d.message, 502);
+      on(ev, d);
     }
   }
 }
@@ -91,7 +107,9 @@ async function streamChatRaw(body, { onMeta, onChunk, signal }) {
 const nf = new Intl.NumberFormat('en-US');
 export const fmtN = (n) => nf.format(Math.round(n || 0));
 // Dollars: cents for normal amounts, more precision for the tiny cost of a single generation.
-export const fmtUsd = (n) => { const v = Number(n) || 0; return v > 0 && v < 0.01 ? `$${v.toFixed(4)}` : `$${v.toFixed(2)}`; };
+export { dmy, summaryText } from './text.mjs';
+import { dmy } from './text.mjs';
+export { fmtCredits, creditsNumber, toCredits, fromCredits } from './credits.mjs';
 export function fmtCompact(n) {
   n = Number(n) || 0;
   const a = Math.abs(n);
@@ -129,7 +147,7 @@ export const safeUrl = (u) => (typeof u === 'string' && /^https?:\/\//i.test(u) 
 export function RichText({ text }) {
   const blocks = [];
   let list = null;
-  for (const raw of String(text || '').split('\n')) {
+  for (const raw of dmy(text).split('\n')) {
     const line = raw.trimEnd();
     if (/^\s*[-*•]\s+/.test(line)) { (list ||= []).push(line.replace(/^\s*[-*•]\s+/, '')); continue; }
     if (list) { blocks.push(html`<ul class="rt-list">${list.map((li) => html`<li>${inline(li)}</li>`)}</ul>`); list = null; }

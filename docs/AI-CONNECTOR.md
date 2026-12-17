@@ -5,7 +5,8 @@ Protocol (MCP) over HTTP and is read-only.
 
 ## Set it up
 
-1. In DXT360, open Setup → API and AI connector, create a key, and choose the campaigns it can read.
+1. In DXT360, open Setup → MCP, create a key, and choose the campaigns it can read. *Check the connection* tries the key
+   just as an AI tool would; the page also has the address, the header and a settings block to copy.
 2. In your AI tool, add a custom connector:
    - **Address:** `<your DXT360 address>/api/mcp` (this prototype: `http://localhost:5360/api/mcp`)
    - **Header:** `Authorization: Bearer dxt_YOUR_KEY`

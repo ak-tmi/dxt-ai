@@ -1,10 +1,10 @@
 // My Data, ported from the canvas list board (Main.dc.html): filter rail, hero strip, toolbar, mention rows, pager.
-import { html, useApp, useData, qs, api, fmtN, fmtCompact, useState, useEffect, useRef, useMemo, useOutside, CHANNELS, CHANNEL_COLOR, safeUrl, SENT_TONE, initials, pref, useNarrow } from '../lib.mjs';
+import { html, useApp, useData, qs, api, fmtN, fmtCompact, useState, useEffect, useRef, useMemo, useOutside, CHANNELS, CHANNEL_COLOR, safeUrl, SENT_TONE, initials, pref, useNarrow, useFitHeight } from '../lib.mjs';
 import { Loading, ErrorBox, Empty, Avatar, DataNote, CampTag, roleStyle, ROLE_LABEL, PostTime, LangTag } from '../components.mjs';
 import { toParagraphs } from '../text.mjs';
 import { VideoAnalysis } from './video.mjs';
 import { Translation } from './translate.mjs';
-import { ICONS, RowMenu, SelectionBar, ExcludeManyDialog, PostActivity, FollowBadge, usePostActions, isFollowed, askText, SOCIAL } from './postactions.mjs';
+import { ICONS, RowMenu, SelectionBar, ExcludeManyDialog, PostActivity, FollowBadge, usePostActions, isFollowed, isSocial, sourceWord, askText } from './postactions.mjs';
 
 // A mention's campaigns as objects, in campaign order (own brand first, then competitors, then topics).
 const campsOf = (m, campaigns) => campaigns.filter((c) => m.campaignIds.includes(c.id));
@@ -52,9 +52,9 @@ function ExcludeDialog({ mention, onClose, onDone }) {
   };
   return html`<div class="modal-wrap"><form class="modal glass" ref=${ref} onSubmit=${submit} aria-labelledby="exd-h">
     <h3 id="exd-h">Exclude ${mention.author}?</h3>
-    <p class="muted small">All ${mention.channel} posts from this account, including ones already collected, stop showing in My Data, dashboards, reports and the agent. DXT360 itself is not changed. You can include it again from Excluded accounts.</p>
+    <p class="muted small">All ${mention.channel} posts from this ${sourceWord(mention)}, including ones already collected, stop showing in My Data, dashboards, reports and the agent. DXT360 itself is not changed. You can include it again from Excluded accounts.</p>
     <label class="field">Reason (optional)<input value=${reason} maxlength="300" onInput=${(e) => setReason(e.currentTarget.value)} placeholder="For example: spam, property ads, off-topic" /></label>
-    <div class="row-end"><button type="button" class="btn" onClick=${onClose}>Cancel</button><button class="btn btn-cta" disabled=${busy}>Exclude account</button></div>
+    <div class="row-end"><button type="button" class="btn" onClick=${onClose}>Cancel</button><button class="btn btn-cta" disabled=${busy}>Exclude ${sourceWord(mention)}</button></div>
   </form></div>`;
 }
 
@@ -218,10 +218,10 @@ function Detail({ m, q, onClose, onNoise, onExclude, actions, rev }) {
       ${url ? html`<a href=${url} target="_blank" rel="noopener noreferrer" style="height: 34px; padding: 0 12px; border-radius: 999px; background: var(--cta); color: var(--on-cta); font-size: 12px; font-weight: 600; display: inline-flex; align-items: center; gap: 6px"><svg aria-hidden="true" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M15 3h6v6M10 14 21 3M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/></svg>Open source</a>
         <button type="button" onClick=${copy} style=${act}>Copy URL</button>` : null}
       <button type="button" onClick=${() => openAgent(askText(m))} style=${act}>Ask the agent</button>
-      <button type="button" disabled=${Boolean(actions.job)} onClick=${() => actions.engagement([m.id])} style=${act}>Update engagements</button>
+      ${isSocial(m) ? html`<button type="button" disabled=${Boolean(actions.job)} onClick=${() => actions.engagement([m.id])} style=${act}>Update engagements</button>
       <button type="button" disabled=${Boolean(actions.job)} onClick=${() => actions.comments([m.id])} style=${act}>Retrieve comments</button>
-      ${SOCIAL.includes(m.channelId) ? html`<button type="button" disabled=${Boolean(actions.job)} onClick=${() => (isFollowed(m) ? actions.unfollow([m.id]) : actions.follow([m.id]))} style=${act}>${isFollowed(m) ? 'Stop following' : 'Follow post'}</button>` : null}
-      <button type="button" onClick=${onExclude} style=${act}>Exclude account</button>
+      <button type="button" disabled=${Boolean(actions.job)} onClick=${() => (isFollowed(m) ? actions.unfollow([m.id]) : actions.follow([m.id]))} style=${act}>${isFollowed(m) ? 'Stop following' : 'Follow post'}</button>` : null}
+      <button type="button" onClick=${onExclude} style=${act}>Exclude ${sourceWord(m)}</button>
       <button type="button" onClick=${onNoise} style=${`${act}; color: var(--neg-text)`}>Mark Noise</button>
     </div>
     <${Media} m=${m} />
@@ -230,6 +230,7 @@ function Detail({ m, q, onClose, onNoise, onExclude, actions, rev }) {
       <span style="display: inline-flex; align-items: center; gap: 4px; padding: 3px 10px; border-radius: 999px; background: var(--chip); color: var(--muted); font-size: 11px; font-weight: 600">${CH_ICON[m.channelId] || null}${m.channel}</span>
       ${m.type ? html`<span style="padding: 3px 10px; border-radius: 999px; background: var(--chip); color: var(--muted); font-size: 11px; font-weight: 600">${m.type}</span>` : null}
       <${LangTag} m=${m} full pill />
+      ${(m.ownTags || []).map((x) => html`<span style="padding: 3px 10px; border-radius: 999px; background: var(--cta-soft); color: var(--accent-text); font-size: 11px; font-weight: 700">${x}</span>`)}
     </div>
     <${Translation} m=${m} />
     ${m.title ? html`<h2 style="margin: 0; font-family: var(--font-d); font-weight: 700; font-size: 21px; letter-spacing: -0.02em; line-height: 1.3"><${Highlight} text=${m.title} q=${q} /></h2>` : null}
@@ -244,20 +245,6 @@ function Detail({ m, q, onClose, onNoise, onExclude, actions, rev }) {
     </dl>
     <${PostActivity} m=${m} rev=${rev} actions=${actions} />
   </aside>`;
-}
-
-// Max height for a sticky panel: from where it sits on screen to the bottom of the window, kept up to date on
-// scroll and resize, so a panel that starts lower down the page still fits.
-function useFitHeight(ref, deps = []) {
-  const [h, setH] = useState(null);
-  useEffect(() => {
-    // Measured right in the handler (cheap; React skips the update when the value is unchanged).
-    const fit = () => { const el = ref.current; if (el) setH(Math.max(260, Math.floor(innerHeight - Math.max(16, el.getBoundingClientRect().top) - 16))); };
-    fit();
-    addEventListener('scroll', fit, { passive: true }); addEventListener('resize', fit);
-    return () => { removeEventListener('scroll', fit); removeEventListener('resize', fit); };
-  }, deps);
-  return h;
 }
 
 // Infinite scroll: load 25 mentions at a time and append as the user nears the end of the list.
@@ -365,7 +352,8 @@ export function MyData() {
     const ch = Number(u.get('channel')), chs = (u.get('channels') || '').split(',').map(Number).filter((n) => CHANNELS[n]);
     return { q: (u.get('q') || '').slice(0, 200), at: /^\d{4}-\d{2}-\d{2}$|^\d{1,2}$/.test(at) ? at : '', sentiment: ['positive', 'neutral', 'negative'].includes(sn) ? sn : 'all',
       channel: CHANNELS[ch] ? ch : 'all', channels: chs, scope: ['authors', 'mentions'].includes(u.get('scope')) ? u.get('scope') : 'all' }; }, []);
-  const [f, setF] = useState({ channel: fromUrl.channel, channels: fromUrl.channels, sentiment: fromUrl.sentiment, q: fromUrl.q, scope: fromUrl.scope, sort: 'newest', at: fromUrl.at });
+  const [f, setF] = useState({ channel: fromUrl.channel, channels: fromUrl.channels, sentiment: fromUrl.sentiment, q: fromUrl.q, scope: fromUrl.scope, sort: 'newest', at: fromUrl.at, tag: '' });
+  const ownTags = useData('/api/checks/tags').data?.items || [];
   const [qDraft, setQDraft] = useState(fromUrl.q);
   const [sel, setSel] = useState([]);
   const [exFor, setExFor] = useState(null);
@@ -376,8 +364,18 @@ export function MyData() {
   // On a phone the filters start closed, so the mentions are the first thing on screen.
   const [railOpen, setRailOpen] = useState(initialView === 'list' && !matchMedia('(max-width: 760px)').matches);
   const [openId, setOpenId] = useState(null);
+  // One post at a time opens beside the list or the gallery. In the list, the filters fold away to make room and
+  // come back when the post is closed.
+  const railWas = useRef(null);
+  const openPost = (id) => {
+    if (id && view === 'list' && railWas.current === null) { railWas.current = railOpen; setRailOpen(false); }
+    if (!id && railWas.current !== null) { setRailOpen(railWas.current); railWas.current = null; }
+    setOpenId(id);
+  };
+  // The page moves when the panel opens: keep the post that was picked on screen.
+  useEffect(() => { if (openId && view === 'list') requestAnimationFrame(() => document.querySelector('article.row[aria-current=true]')?.scrollIntoView({ block: 'nearest' })); }, [openId]);
   const [gen, setGen] = useState(false);
-  const setView = (v) => { setViewRaw(v); pref.set('mydataView', v); setRailOpen(v === 'list'); setOpenId(null); history.replaceState(null, '', v === 'gallery' ? '/my-data?view=gallery' : '/my-data'); };
+  const setView = (v) => { setViewRaw(v); pref.set('mydataView', v); setRailOpen(v === 'list'); railWas.current = null; setOpenId(null); history.replaceState(null, '', v === 'gallery' ? '/my-data?view=gallery' : '/my-data'); };
   const side = useSideCounts();
   const params = qs({ campaigns: campaignIds, range, ...f, channels: f.channels });
   const inf = useInfinite(params);
@@ -417,19 +415,21 @@ export function MyData() {
     setExMany(null);
     if (err) return notify({ msg: err.message });
     dispatchEvent(new Event('quota-changed'));
-    notify({ msg: `${keys.length} ${keys.length === 1 ? 'account is' : 'accounts are'} excluded.`, undo: async () => { await api('/api/excluded/remove', { method: 'POST', body: { keys } }); dispatchEvent(new Event('quota-changed')); reload(); side.reloadCounts(); } });
-    setSel([]); setOpenId(null); reload(); side.reloadCounts();
+    const w = exMany.every(isSocial) ? 'account' : exMany.some(isSocial) ? 'source' : 'publisher';
+    notify({ msg: `${keys.length} ${keys.length === 1 ? `${w} is` : `${w}s are`} excluded.`, undo: async () => { await api('/api/excluded/remove', { method: 'POST', body: { keys } }); dispatchEvent(new Event('quota-changed')); reload(); side.reloadCounts(); } });
+    setSel([]); openPost(null); reload(); side.reloadCounts();
   };
   // Everything that can be done to one post, for the three-dot menu.
   const menuItems = (m) => [
-    { icon: ICONS.stats, label: 'Update engagements', run: () => actions.engagement([m.id]) },
-    { icon: ICONS.comments, label: 'Retrieve comments', run: () => actions.comments([m.id], { onOne: setOpenId }) },
-    SOCIAL.includes(m.channelId) && (isFollowed(m) ? { icon: ICONS.follow, label: 'Stop following', run: () => actions.unfollow([m.id]) } : { icon: ICONS.follow, label: 'Follow post (3 days)', run: () => actions.follow([m.id]) }),
+    { icon: ICONS.detail, label: 'View details', run: () => openPost(m.id) },
+    isSocial(m) && { icon: ICONS.stats, label: 'Update engagements', run: () => actions.engagement([m.id]) },
+    isSocial(m) && { icon: ICONS.comments, label: 'Retrieve comments', run: () => actions.comments([m.id], { onOne: openPost }) },
+    isSocial(m) && (isFollowed(m) ? { icon: ICONS.follow, label: 'Stop following', run: () => actions.unfollow([m.id]) } : { icon: ICONS.follow, label: 'Follow post (3 days)', run: () => actions.follow([m.id]) }),
     '-',
     safeUrl(m.url) && { icon: ICONS.open, label: 'Open original', href: safeUrl(m.url) },
     { icon: ICONS.ask, label: 'Ask the agent about it', run: () => openAgent(askText(m)) },
     '-',
-    { icon: ICONS.exclude, label: 'Exclude account', run: () => setExFor(m) },
+    { icon: ICONS.exclude, label: `Exclude ${sourceWord(m)}`, run: () => setExFor(m) },
     { icon: ICONS.noise, label: 'Mark Noise', tone: 'var(--neg-text)', run: () => noise([m.id]) },
   ];
 
@@ -437,9 +437,9 @@ export function MyData() {
   const totalAll = Object.values(counts).reduce((a, b) => a + b, 0);
   const rows = data?.mentions || [];
   const allSel = rows.length > 0 && rows.every((m) => sel.includes(m.id));
-  const expQs = qs({ campaigns: campaignIds, range, channel: f.channel, channels: f.channels, sentiment: f.sentiment, q: f.q, scope: f.scope, sort: f.sort, at: f.at });
+  const expQs = qs({ campaigns: campaignIds, range, channel: f.channel, channels: f.channels, sentiment: f.sentiment, q: f.q, scope: f.scope, sort: f.sort, at: f.at, tag: f.tag });
   const hrefs = { csv: `/api/export.csv?${expQs}`, xlsx: `/api/export.xlsx?${expQs}`, pdf: `/print/my-data?${expQs}` };
-  const active = [f.q, f.sentiment !== 'all', f.channels.length, f.channel !== 'all', campaignIds.length, f.at].filter(Boolean).length;
+  const active = [f.q, f.sentiment !== 'all', f.channels.length, f.channel !== 'all', campaignIds.length, f.at, f.tag].filter(Boolean).length;
   // Sentiment of every mention that matches the filters (counted on the server), not only the loaded rows.
   const pageSent = data?.sentimentCounts || { positive: 0, neutral: 0, negative: 0, unscored: 0 };
   const rangeLbl = { today: 'Mentions today', '7d': 'Mentions, last 7 days', '30d': 'Mentions, last 30 days', '60d': 'Mentions, last 60 days', '90d': 'Mentions, last 90 days' }[range];
@@ -546,7 +546,10 @@ export function MyData() {
             ${[['positive', 'var(--pos-text)'], ['negative', 'var(--neg-text)'], ['neutral', 'var(--neu-text)']].map(([k, c]) => html`<button type="button" aria-pressed=${f.sentiment === k} onClick=${() => set({ sentiment: f.sentiment === k ? 'all' : k })} style=${`height: 30px; padding: 0 12px; border-radius: 999px; border: 1px solid ${f.sentiment === k ? c : 'var(--border)'}; background: ${f.sentiment === k ? SENT_TONE[k][0] : 'transparent'}; color: ${c}; font-size: 12px; font-weight: 600`}>${t[k]}</button>`)}
           </div>
         </div>
-        <p style="margin: 0; font-size: 11px; line-height: 1.5; color: var(--label)">Demographics, mood, topic and sentence type need fields the DXT360 data API does not send, so those filters are not shown.</p>
+        ${ownTags.length ? html`<div role="group" aria-label="Your tags">
+          <div style="font-size: 12px; color: var(--muted); margin-bottom: 6px">Your tags</div>
+          <div style="display: flex; flex-wrap: wrap; gap: 6px">${ownTags.map((x) => { const on = f.tag === x.id; return html`<button type="button" aria-pressed=${on} onClick=${() => set({ tag: on ? '' : x.id })} style=${`height: 30px; padding: 0 12px; border-radius: 999px; border: 1px solid ${on ? 'var(--accent-text)' : 'var(--border)'}; background: ${on ? 'var(--cta-soft)' : 'transparent'}; color: ${on ? 'var(--accent-text)' : 'var(--muted)'}; font-size: 12px; font-weight: 600`}>${x.name}</button>`; })}</div>
+        </div>` : null}
       </${RailSection}>
       ${data ? html`<div style="text-align: center; font-size: 12px; color: var(--label)">${fmtN(data.total)} ${data.total === 1 ? 'entry' : 'entries'}</div>` : null}
     </aside>` : html`<button type="button" class="glass rail-float rail-collapsed" aria-expanded="false" aria-label=${`Open filters${active ? `, ${active} active` : ''}`} onClick=${() => setRailOpen(true)} style="flex: none; width: 52px; min-height: 220px; border-radius: 22px; border-color: var(--cta-soft); color: var(--text); padding: 14px 0; display: flex; flex-direction: column; align-items: center; gap: 12px; position: sticky; top: 16px">
@@ -554,7 +557,7 @@ export function MyData() {
       <span style="writing-mode: vertical-rl; font-size: 13px; font-weight: 600; letter-spacing: 0.01em">Filter${active ? html` <span style="color: var(--accent-text)">· ${active} active</span>` : ''}</span>
     </button>`}
 
-    <section aria-label=${t.mentions} style="flex: 999 1 560px; min-width: 0; display: flex; flex-direction: column; gap: 14px">
+    <section aria-label=${t.mentions} class=${openM && view === 'list' ? 'beside' : ''} style="flex: 999 1 560px; min-width: 0; display: flex; flex-direction: column; gap: 14px">
       <div class="glass" style="border-radius: 20px; padding: 16px 18px; display: flex; flex-wrap: wrap; align-items: center; gap: 14px 22px; background: var(--hero)">
         <div>
           <div style="font-size: 13px; color: var(--muted)">${rangeLbl}</div>
@@ -596,12 +599,12 @@ export function MyData() {
       </div>
       <${SelectionBar} posts=${rows.filter((m) => sel.includes(m.id))} actions=${actions} onNoise=${noise} onExclude=${() => setExMany(rows.filter((m) => sel.includes(m.id)))} onClear=${() => setSel([])} />
 
-      ${error ? html`<${ErrorBox} error=${error} onRetry=${reload} />` : loading && !data ? html`<${Loading} />` : !rows.length ? html`<${Empty} title=${t.noData} body="Change the filters, the period or the campaigns." />` : view === 'gallery' ? html`<div style="display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 230px), 1fr)); gap: 14px">${rows.map((m) => html`<${GalleryCard} m=${m} q=${f.q} on=${m.id === openId} onPick=${() => setOpenId(m.id === openId ? null : m.id)} checked=${sel.includes(m.id)} onCheck=${() => toggle(m.id)} />`)}</div>` : rows.map((m) => {
+      ${error ? html`<${ErrorBox} error=${error} onRetry=${reload} />` : loading && !data ? html`<${Loading} />` : !rows.length ? html`<${Empty} title=${t.noData} body="Change the filters, the period or the campaigns." />` : view === 'gallery' ? html`<div style="display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 230px), 1fr)); gap: 14px">${rows.map((m) => html`<${GalleryCard} m=${m} q=${f.q} on=${m.id === openId} onPick=${() => openPost(m.id === openId ? null : m.id)} checked=${sel.includes(m.id)} onCheck=${() => toggle(m.id)} />`)}</div>` : rows.map((m) => {
         const tone = SENT_TONE[m.sentiment] || SENT_TONE.null;
         const camps = campsOf(m, campaigns);
         // Clicking a row (not one of its links, buttons or the checkbox) opens it in the detail panel.
-        const pick = (e) => { if (e.target.closest('a, button, input, select, label, [role=menu]')) return; setOpenId(m.id === openId ? null : m.id); };
-        return html`<article class="glass row" tabindex="0" aria-current=${m.id === openId ? 'true' : null} onClick=${pick} onKeyDown=${(e) => { if (e.key === 'Enter' && e.target === e.currentTarget) setOpenId(m.id === openId ? null : m.id); }} style=${`border-radius: 20px; padding: 16px; display: flex; flex-wrap: wrap; gap: 14px 18px; align-items: flex-start; cursor: pointer; ${m.id === openId ? 'outline: 2px solid var(--accent-text);' : sel.includes(m.id) ? 'outline: 1px solid var(--accent-text);' : ''}`}>
+        const pick = (e) => { if (e.target.closest('a, button, input, select, label, [role=menu]')) return; openPost(m.id === openId ? null : m.id); };
+        return html`<article class="glass row" tabindex="0" aria-current=${m.id === openId ? 'true' : null} onClick=${pick} onKeyDown=${(e) => { if (e.key === 'Enter' && e.target === e.currentTarget) openPost(m.id === openId ? null : m.id); }} style=${`border-radius: 20px; padding: 16px; display: flex; flex-wrap: wrap; gap: 14px 18px; align-items: flex-start; cursor: pointer; ${m.id === openId ? 'outline: 2px solid var(--accent-text);' : sel.includes(m.id) ? 'outline: 1px solid var(--accent-text);' : ''}`}>
           <input type="checkbox" aria-label=${`Select post by ${m.author}`} checked=${sel.includes(m.id)} onChange=${() => toggle(m.id)} style="width: 16px; height: 16px; margin: 3px 0 0; accent-color: var(--cta)" />
           <div style="flex: 999 1 320px; min-width: 0; display: flex; flex-direction: column; gap: 7px">
             <div style="display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; font-size: 12px; color: var(--label)">
@@ -612,12 +615,12 @@ export function MyData() {
               <${LangTag} m=${m} /><${FollowBadge} m=${m} />
               <span style="margin-left: auto; font-variant-numeric: tabular-nums"><${PostTime} at=${m.publishedAt} tz=${tz} none="No time" /></span>
             </div>
-            ${m.title ? html`<a href=${safeUrl(m.url)} target="_blank" rel="noopener noreferrer" style="font-size: 15px; font-weight: 700; line-height: 1.35; color: var(--text)"><${Highlight} text=${m.title} q=${f.q} /></a>` : null}
+            ${m.title ? html`<button type="button" onClick=${() => openPost(m.id === openId ? null : m.id)} style="padding: 0; border: 0; background: transparent; text-align: left; font: inherit; font-size: 15px; font-weight: 700; line-height: 1.35; color: var(--text)"><${Highlight} text=${m.title} q=${f.q} /></button>` : null}
             <p style="margin: 0; font-size: 13px; line-height: 1.6; color: var(--muted); white-space: pre-wrap; overflow-wrap: anywhere; display: -webkit-box; -webkit-line-clamp: 4; -webkit-box-orient: vertical; overflow: hidden"><${Highlight} text=${m.text} q=${f.q} /></p>
             ${safeUrl(m.url) ? html`<a href=${safeUrl(m.url)} target="_blank" rel="noopener noreferrer" style="display: flex; align-items: center; gap: 6px; font-size: 12px; color: var(--info-text); min-width: 0">
               <svg aria-hidden="true" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="flex: none"><path d="M10 13a5 5 0 0 0 7.5.5l3-3a5 5 0 0 0-7-7l-1.7 1.7"/><path d="M14 11a5 5 0 0 0-7.5-.5l-3 3a5 5 0 0 0 7 7l1.7-1.7"/></svg>
               <span style="overflow: hidden; text-overflow: ellipsis; white-space: nowrap">${m.url}</span></a>` : null}
-            ${m.type ? html`<div style="display: flex; flex-wrap: wrap; gap: 6px; margin-top: 2px"><span style="padding: 3px 10px; border-radius: 999px; background: var(--chip); color: var(--muted); font-size: 11px; font-weight: 600">${m.type}</span></div>` : null}
+            ${m.type || m.ownTags ? html`<div style="display: flex; flex-wrap: wrap; gap: 6px; margin-top: 2px">${m.type ? html`<span style="padding: 3px 10px; border-radius: 999px; background: var(--chip); color: var(--muted); font-size: 11px; font-weight: 600">${m.type}</span>` : null}${(m.ownTags || []).map((x) => html`<span style="padding: 3px 10px; border-radius: 999px; background: var(--cta-soft); color: var(--accent-text); font-size: 11px; font-weight: 700">${x}</span>`)}</div>` : null}
           </div>
           <div style="flex: 0 0 184px; display: flex; flex-direction: column; gap: 10px">
             <div>
@@ -632,7 +635,8 @@ export function MyData() {
           <dl style="flex: 1 1 264px; max-width: 300px; margin: 0; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px 8px; border-left: 1px solid var(--border); padding-left: 16px; box-sizing: border-box">
             ${metricsFor(m).map(([k, val]) => html`<div style="min-width: 0"><dd style="margin: 0; font-family: var(--font-d); font-weight: 700; font-size: 15px; letter-spacing: -0.02em; font-variant-numeric: tabular-nums; white-space: nowrap; overflow: hidden; text-overflow: ellipsis" title=${val}>${val}</dd><dt style="font-size: 11px; color: var(--label)">${k}</dt></div>`)}
           </dl>
-          <div style="display: flex; flex-direction: column; gap: 6px">
+          <div class="row-acts">
+            <button type="button" aria-label=${`View details of post by ${m.author}`} title="View details" aria-pressed=${m.id === openId} onClick=${() => openPost(m.id === openId ? null : m.id)} style=${`width: 36px; height: 36px; border-radius: 999px; border: 1px solid ${m.id === openId ? 'var(--accent-text)' : 'var(--border)'}; background: ${m.id === openId ? 'var(--cta-soft)' : 'transparent'}; color: ${m.id === openId ? 'var(--accent-text)' : 'var(--muted)'}; display: inline-flex; align-items: center; justify-content: center`}>${ICONS.detail}</button>
             <button type="button" aria-label=${`Mark post by ${m.author} as noise`} title="Mark Noise" onClick=${() => noise([m.id])} style="width: 36px; height: 36px; border-radius: 999px; border: 1px solid var(--border); background: transparent; color: var(--muted); display: inline-flex; align-items: center; justify-content: center">${ICONS.noise}</button>
             <button type="button" aria-label=${`More actions for post by ${m.author}`} aria-haspopup="menu" aria-expanded=${menu?.m.id === m.id} onClick=${(e) => setMenu(menu?.m.id === m.id ? null : { m, at: e.currentTarget })} style="width: 36px; height: 36px; border-radius: 999px; border: 1px solid var(--border); background: transparent; color: var(--muted); display: inline-flex; align-items: center; justify-content: center"><svg aria-hidden="true" width="15" height="15" viewBox="0 0 24 24" fill="currentColor"><circle cx="12" cy="5" r="1.8"/><circle cx="12" cy="12" r="1.8"/><circle cx="12" cy="19" r="1.8"/></svg></button>
           </div>
@@ -649,7 +653,7 @@ export function MyData() {
         </div>` : null}
       ${data?.meta?.complete && data.meta.syncedAt ? html`<p style="margin: 0; font-size: 12px; color: var(--label)">Data: DXT360 My Data, synced ${new Intl.DateTimeFormat('en-GB', { timeZone: tz, hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }).format(new Date(data.meta.syncedAt))} ${tz === 'Asia/Jakarta' ? 'WIB' : tz}.</p>` : null}
     </section>
-    ${openM ? html`<${Detail} m=${openM} q=${f.q} onClose=${() => setOpenId(null)} onNoise=${() => { noise([openM.id]); setOpenId(null); }} onExclude=${() => setExFor(openM)} actions=${actions} rev=${rev} />` : null}
+    ${openM ? html`<${Detail} m=${openM} q=${f.q} onClose=${() => openPost(null)} onNoise=${() => { noise([openM.id]); openPost(null); }} onExclude=${() => setExFor(openM)} actions=${actions} rev=${rev} />` : null}
   </div>
   ${menu ? html`<${RowMenu} at=${menu.at} label=${`Actions for post by ${menu.m.author}`} items=${menuItems(menu.m)} onClose=${() => setMenu(null)} />` : null}
   ${actions.dialog}

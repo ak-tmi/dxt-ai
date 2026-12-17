@@ -10,14 +10,14 @@ import { createCommentLookup, postRef, estimate } from '../src/server/comments.m
 const DAY = 864e5, T0 = Date.parse('2026-12-17T03:00:00Z');
 const item = (id, ageSec, extra = {}) => ({ uuid_s: id, channel_id_i: 1, published_ts_l: T0 / 1000 - ageSec, content_t: `post ${id}`, author_name_s: `a-${id}`, campaign_id_ls: [1], num_likes_l: 1, num_eng_l: 1, updated_ts_l: T0 / 1000 - ageSec + 60, type_s: 'post', ...extra });
 
-function world(items, { lookup, cap = 2 } = {}) {
+function world(items, { lookup, cap = 2, isFull } = {}) {
   const w = { t: T0, seeks: 0, fail: null, hidden: new Set() };
   const store = openStore(':memory:', { now: () => w.t });
   const sorted = () => items.slice().sort((a, b) => b.published_ts_l - a.published_ts_l);
   const pageFrom = (i) => ({ items: structuredClone(sorted().slice(i, i + 100)), next: i + 100 < items.length ? String(i + 100) : null });
   const dxt = { async seek({ ts }) { w.seeks++; if (w.fail) throw new Error(w.fail); const i = sorted().findIndex((x) => x.published_ts_l <= ts); return i < 0 ? { items: [], next: null } : pageFrom(i); }, async latestPage({ cursor }) { w.seeks++; return pageFrom(Number(cursor)); } };
   for (const i of items) store.upsertMention(normalizeItem(i), i);
-  const engage = createEngage({ store, dxt, config: { commentBudgetUsd: cap }, visible: (l) => l.filter((m) => !w.hidden.has(m.id)), now: () => w.t,
+  const engage = createEngage({ store, dxt, config: { commentBudgetUsd: cap }, visible: (l) => l.filter((m) => !w.hidden.has(m.id)), now: () => w.t, isFull,
     lookup: lookup || { support: () => ({ platform: null, supported: false, ready: false }), platforms: () => [] } });
   return Object.assign(w, { store, engage, items });
 }
@@ -90,6 +90,20 @@ test('comments: a live lookup counts its cost, stops at the cap, and never repea
   const r = await w.engage.retrieve('f');
   assert.deepEqual([r.status, r.reason, calls], ['error', 'cap', 2], '0.20 spent, the next could cost 0.125: over 0.25');
   assert.equal(r.total, 3, 'what was read stays');
+});
+
+test('comments: one DXT360 collected too counts once towards the quota, and a full quota stops the lookup', async () => {
+  let full = false, calls = 0;
+  const lookup = { support: () => ({ platform: 'Facebook', supported: true, ready: true }), platforms: () => [], fetch: async () => { calls++; return { costUsd: 0, note: null, list: [{ id: '1', author: 'a-r', text: 'post r', likes: 0, replies: 0, publishedAt: T0 }, { id: '2', author: 'B', text: 'new', likes: 0, replies: 0, publishedAt: T0 }] }; } };
+  const w = world([FB], { lookup, isFull: () => full });
+  const rev = w.store.commentRev();
+  await w.engage.retrieve('f');
+  assert.ok(w.store.commentRev() > rev);
+  assert.deepEqual([...w.store.commentCounts().by], [['f', 2]]);
+  assert.equal(w.engage.extraComments(w.store.getMention('f')), 2);
+  full = true;
+  const r = await w.engage.retrieve('f');
+  assert.deepEqual([r.status, r.reason, r.total, calls], ['error', 'quota', 2, 1], 'what was read stays, nothing new is read');
 });
 
 test('follow: one update at once, then one a day for three days, at the same time of day', async () => {

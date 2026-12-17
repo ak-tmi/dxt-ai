@@ -99,12 +99,12 @@ export function Loading({ label }) {
   return html`<div class="state" role="status"><span class="spinner" aria-hidden="true"></span>${label || t.loading}</div>`;
 }
 
-export function ErrorBox({ error, onRetry }) {
+export function ErrorBox({ error, onRetry, title }) {
   const { t } = useApp();
   const setup = error?.status === 503;
   return html`<div class="state state-error" role="alert">
     <${Icon} name="alert" size=${20} />
-    <div><strong>${t.errorTitle}</strong><div class="muted small">${error?.message}</div>
+    <div><strong>${title || t.errorTitle}</strong><div class="muted small">${error?.message}</div>
       ${setup ? html`<div class="small">Run <code>npm run setup</code> in the project folder, then restart the app.</div>` : null}</div>
     ${onRetry ? html`<button class="btn" onClick=${onRetry}>${t.retry}</button>` : null}
   </div>`;

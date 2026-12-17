@@ -4,6 +4,7 @@ import assert from 'node:assert/strict';
 import http from 'node:http';
 import { startMock } from '../scripts/mock-dxt360.mjs';
 import { createServer } from '../src/server/index.mjs';
+import { usual } from './sample-pptx.mjs';
 
 const SECRET = { DXT360_USERNAME: 'mock-user', DXT360_PASSWORD: 'pw-SHOULD-NEVER-LEAK-91', DXT360_API_KEY: 'appcode-SHOULD-NEVER-LEAK-77', OPENROUTER_API_KEY: 'sk-or-SHOULD-NEVER-LEAK-55', YOUTUBE_API_KEY: 'yt-SHOULD-NEVER-LEAK-33' };
 let mock, app, base;
@@ -16,7 +17,7 @@ before(async () => {
   const orig = { log: console.log, warn: console.warn, error: console.error };
   for (const k of Object.keys(orig)) console[k] = (...a) => logs.push(a.join(' '));
   app = await createServer({
-    env: { PORT: String(port), LOGIN: '0', SYNC_PAGE_DELAY_MS: '0', AI_RATE_PER_MIN: '60', WEBHOOK_RETRY_MS: '10,10', TAG_ENABLED: '0', DXT360_BASE_URL: `http://127.0.0.1:${mockPort}`, OPENROUTER_BASE_URL: `http://127.0.0.1:${mockPort}/openrouter`, YOUTUBE_API_BASE_URL: `http://127.0.0.1:${mockPort}/youtube` },
+    env: { PORT: String(port), LOGIN: '0', SYNC_PAGE_DELAY_MS: '0', AI_RATE_PER_MIN: '120', REQUEST_RATE_PER_MIN: '2000', WEBHOOK_RETRY_MS: '10,10', TAG_ENABLED: '0', DXT360_BASE_URL: `http://127.0.0.1:${mockPort}`, OPENROUTER_BASE_URL: `http://127.0.0.1:${mockPort}/openrouter`, YOUTUBE_API_BASE_URL: `http://127.0.0.1:${mockPort}/youtube` },
     secrets: { values: SECRET, sources: { DXT360_USERNAME: 'env', DXT360_PASSWORD: 'env', DXT360_API_KEY: 'env', OPENROUTER_API_KEY: 'env' } },
     storeFile: ':memory:',
   });
@@ -92,6 +93,7 @@ test('data endpoints: totals tally and exclusions apply everywhere', async () =>
   const csv = (await get('/api/export.csv?range=7d')).t;
   assert.ok(!csv.split('\n').some((l) => l.includes(`,${victim.author},`)), 'excluded account left out of CSV');
   assert.equal(csv.trim().split('\r\n').length - 1, after.total, 'CSV rows = visible mentions');
+  assert.match(csv.split('\r\n')[1], /^"?\d\d-\d\d-20\d\d \d\d:\d\d/, 'dates in an export are day first');
 });
 
 test('My Data: sentiment counts cover every matching mention, not just the page', async () => {
@@ -162,7 +164,7 @@ test('AI: summary, streamed chat and report go through the server only', async (
   assert.match(chat, /event: chunk/);
   assert.match(chat, /event: done/);
   assert.equal((await post('/api/ai/chat', { range: 'today', messages: [] })).status, 400);
-  const rep = await (await post('/api/reports', { template: 'campaign', range: '7d' })).json();
+  const rep = await (await post('/api/reports', { template: 'mydata', range: '7d', filters: { channel: '3' } })).json();
   assert.ok(rep.report.id);
   assert.equal((await post('/api/reports', { template: 'nope', range: '7d' })).status, 400);
   // My Data "Generate report": the report covers only the mentions the filters show.
@@ -178,7 +180,7 @@ test('AI: summary, streamed chat and report go through the server only', async (
 });
 
 test('AI usage: each generation is logged with tokens and cost, counted down from the allowance', async () => {
-  // The AI test above made 4 generations that succeeded: a summary, a chat answer and two reports
+  // The AI test above made 4 generations that succeeded: a summary, a chat answer and two My Data reports
   // (the two rejected report requests made no AI call). The mock charges 1,200 + 300 tokens and $0.0081 each.
   const u = (await get('/api/usage')).j;
   assert.equal(u.budgetUsd, 10);
@@ -187,7 +189,7 @@ test('AI usage: each generation is logged with tokens and cost, counted down fro
   assert.ok(Math.abs(u.spentUsd - 0.0324) < 1e-9, String(u.spentUsd));
   assert.ok(Math.abs(u.remainingUsd - (10 - 0.0324)) < 1e-9);
   assert.equal(u.estimated, 0, 'costs came from the provider');
-  assert.deepEqual(u.byAction.map((x) => x.action).sort(), ['chat', 'mydata-report', 'report', 'summary']);
+  assert.deepEqual(u.byAction.map((x) => x.action).sort(), ['chat', 'mydata-report', 'summary']);
   assert.ok(Math.abs(u.byAction.reduce((a, x) => a + x.costUsd, 0) - u.spentUsd) < 1e-9, 'actions add up to the total');
   assert.equal(u.byAction.reduce((a, x) => a + x.generations, 0), u.generations);
   // A cached summary costs nothing.
@@ -252,6 +254,123 @@ test('brand roles: own brand and competitors are tagged, saved and given to the 
   assert.ok(!set.campaigns.some((c) => c.id === 999));
   assert.equal(set.campaigns[0].id, 101, 'own brand listed first');
   assert.equal((await post('/api/brand-roles', { own: [101] }, { Origin: 'http://evil.example' })).status, 403);
+});
+
+test('deck report: made, shown, branded and downloaded as PowerPoint and Google Slides', async () => {
+  const made = await post('/api/reports', { template: 'campaign', range: '7d' }), j = await made.json();
+  assert.equal(made.status, 201, JSON.stringify(j)); const id = j.report.id;
+  const d = (await get(`/api/reports/${id}/deck`)).j;
+  assert.equal(d.slides.length, 12); assert.deepEqual(d.overflow, []);
+  assert.ok(!JSON.stringify(d.slides).includes('987,654'), 'an invented number never reaches a page'); assert.ok(d.replaced > 0);
+  for (const q of ['', '?for=slides']) {
+    const r = await fetch(`${base}/api/reports/${id}/deck.pptx${q}`), b = Buffer.from(await r.arrayBuffer());
+    assert.equal(r.status, 200); assert.match(r.headers.get('content-type'), /presentationml/); assert.equal(b.subarray(0, 2).toString(), 'PK'); assert.equal(b.includes('ppt/charts/chart1.xml'), !q);
+  }
+  assert.equal((await get(`/api/reports/${id}/asset/filed`)).r.status, 404, 'the filing is not a picture'); assert.equal((await get('/api/reports/nope/deck')).r.status, 404);
+  assert.equal((await post('/api/brand', { color: 'red' })).status, 400); assert.equal((await post('/api/brand', { color: '#112233' }, { Origin: 'http://evil.example' })).status, 403);
+  assert.equal((await post('/api/brand', { name: 'Acme', color: '#112233' })).status, 200); assert.equal((await get('/api/brand')).j.color.replace('#', ''), '112233');
+});
+
+test('report agent: a change is streamed, kept with its author, counted in the list and undone', async () => {
+  const edit = async (id, prompt, h) => { const r = await post(`/api/reports/${id}/edit`, { prompt }, h), t = await r.text(); return { status: r.status, t, steps: [...t.matchAll(/"name":"(\w+)"/g)].map((m) => m[1]), done: JSON.parse(/event: done\ndata: (.*)/.exec(t)?.[1] || 'null') }; };
+  const list = async () => (await get('/api/reports')).j.reports;
+  const r0 = (await list()).find((r) => r.params.format === 'deck'), deck = async () => (await get(`/api/reports/${r0.id}/deck`)).j; assert.equal(r0.revisions, 0);
+  const first = await deck(), e = await edit(r0.id, 'Remove the competitor page and shorten the headline');
+  assert.equal(e.status, 200, e.t); assert.equal(e.done.changed, true); assert.deepEqual([e.steps[0], e.steps.at(-1)], ['reading', 'saving']);
+  const now = await deck(); assert.equal(now.slides.length, first.slides.length - 1); assert.ok(!now.slides.some((s) => s.id === 'versus')); assert.ok(now.leftOut.length); { const x = (await list()).find((r) => r.id === r0.id); assert.equal(x.revisions, 1); assert.equal(x.revisedBy, 'demo', 'the signed-in user, not the agent'); assert.equal(x.params.by, 'demo'); }
+  assert.equal((await edit(r0.id, 'What is this?')).done.changed, false); assert.equal((await list()).find((r) => r.id === r0.id).revisions, 1, 'a question is not a revision');
+  const log = (await get(`/api/reports/${r0.id}/revisions`)).j.revisions; assert.equal(log.length, 2); assert.ok(!JSON.stringify(log).includes('"before"'));
+  assert.equal((await edit(r0.id, 'Invent a number')).done.changed, false); assert.ok(!JSON.stringify(await deck()).includes('987,654'));
+  assert.equal((await post(`/api/reports/${r0.id}/undo`, {})).status, 200); assert.equal((await deck()).slides.length, first.slides.length); assert.equal((await post(`/api/reports/${r0.id}/undo`, {})).status, 400);
+  assert.equal((await post(`/api/reports/${r0.id}/edit`, { prompt: ' ' })).status, 400); assert.equal((await post('/api/reports/nope/edit', { prompt: 'x' })).status, 404); assert.equal((await post(`/api/reports/${r0.id}/edit`, { prompt: 'x' }, { Origin: 'http://evil.example' })).status, 403);
+  const c = (await get(`/api/reports/${r0.id}/cover`)).j; assert.equal(c.slide.id, 'cover'); assert.equal(c.pages, first.slides.length);
+});
+
+test('permanent changes: kept with their wording, made in every new report and named there, and stopped again', async () => {
+  const deck = (await get('/api/reports')).j.reports.find((r) => r.params.format === 'deck').id, revs = async () => (await get(`/api/reports/${deck}/revisions`)).j.revisions, rules = async () => (await get('/api/reports/standing')).j.standing;
+  const del = (id, h = {}) => fetch(`${base}/api/reports/standing/${id}`, { method: 'DELETE', headers: { Origin: base, ...h } });
+  const spent = async () => (await get('/api/usage')).j.spentUsd, s0 = await spent(); await (await post(`/api/reports/${deck}/edit`, { prompt: 'Shorten the headline' })).text();
+  const r = (await revs()).at(-1); assert.equal(r.changed, true); assert.equal(r.rule, null);
+  assert.ok(r.costUsd > 0); assert.ok(Math.abs(r.costUsd - ((await spent()) - s0)) < 1e-9, 'the cost shown is what the request added to the usage log');
+  const word = async (revision) => post(`/api/reports/${deck}/wording`, { revision }), w = await (await word(r.id)).json(), s1 = await spent(); assert.deepEqual(w, { text: 'Shorten the headline of the period in short', fits: true });
+  assert.deepEqual(await (await word(r.id)).json(), w); assert.equal(await spent(), s1, 'the wording is kept, so asking again costs nothing'); assert.equal((await word(999999)).status, 404); assert.equal((await rules()).length, 0, 'nothing is permanent until it is saved'); r.standing = w.text;
+  const made = await post('/api/reports/standing', { text: r.standing, revision: r.id }); assert.equal(made.status, 201); const rule = (await made.json()).standing;
+  assert.equal((await revs()).at(-1).rule, rule.id); assert.equal((await post('/api/reports/standing', { text: r.standing.toUpperCase() })).status, 409); assert.equal((await post('/api/reports/standing', { text: ' ' })).status, 400);
+  assert.equal((await post('/api/reports/standing', { text: 'x' }, { Origin: 'http://evil.example' })).status, 403); assert.equal((await del(rule.id, { Origin: 'http://evil.example' })).status, 403); assert.equal((await rules()).length, 1);
+  // a report of another type gets it too, next to a rule that has nothing to do there
+  await post('/api/reports/standing', { text: 'Do nothing at all' });
+  const id = (await (await post('/api/reports', { template: 'social', range: '7d' })).json()).report.id, d = (await get(`/api/reports/${id}/deck`)).j, p = (await get(`/api/reports/${id}`)).j.report.params;
+  assert.equal(d.slides.find((s) => s.id === 'summary').title, '[mock AI] A shorter headline'); assert.deepEqual(d.overflow, []);
+  assert.deepEqual(p.standing.map((x) => [x.text, x.changes.length]), [[r.standing, 1], ['Do nothing at all', 0]]); assert.ok(p.standing[0].costUsd > 0);
+  assert.equal((await get('/api/reports')).j.reports.find((x) => x.id === id).revisions, 0, 'made at creation, so not a revision');
+  // reports written as text as well; a saved one is not given back once the list is different
+  const text = async () => (await post('/api/reports', { template: 'mydata', range: '7d' })).json(), a = await text(), again = await text(); assert.match(a.report.body, /^\[mock AI\] A first line/); assert.equal(a.report.params.standing.length, 2); assert.equal(again.saved, true);
+  for (const x of await rules()) assert.equal((await del(x.id)).status, 200); assert.equal((await del(rule.id)).status, 404); assert.equal((await revs()).at(-1).rule, null);
+  const plain = await text(); assert.equal(plain.saved, false); assert.ok(!/A first line/.test(plain.report.body)); assert.equal(plain.report.params.standing, undefined);
+  await post(`/api/reports/${deck}/undo`, {});
+});
+
+test('report templates: uploaded, picked for a new report, changed beside the report and through the agent, undone', async () => {
+  const up = (buf, name, h = {}) => fetch(`${base}/api/report-templates`, { method: 'POST', headers: { 'Content-Type': 'application/octet-stream', Origin: base, 'X-File-Name': encodeURIComponent(name), ...h }, body: buf });
+  const list = async () => (await get('/api/report-templates')).j, deck = async (id) => (await get(`/api/reports/${id}/deck`)).j, log = async (id) => (await get(`/api/reports/${id}/revisions`)).j.revisions;
+  assert.equal((await up(usual(), 'x.pptx', { Origin: 'http://evil.example' })).status, 403); assert.equal((await up(Buffer.from('nope'), 'x.pptx')).status, 400); assert.equal((await up(Buffer.alloc(0), 'x.pptx')).status, 400); assert.match(await (await up(usual(), 'old.ppt')).text(), /Save the file as .pptx/);
+  assert.equal((await post('/api/report-templates', { url: 'https://evil.example/presentation/d/x' })).status, 400);
+  const r = await up(usual(), 'Rumah Gaya ✓.pptx'), { id } = await r.json(); assert.equal(r.status, 201); const b = (await (await up(usual({ accent: '00897B' }), 'Green.pptx')).json()).id;
+  const l = await list(); assert.equal(l.default, 'standard'); assert.deepEqual(l.templates.map((t) => t.name), ['Brand look', 'Rumah Gaya ✓', 'Green']);
+  assert.equal((await get(`/api/report-templates/${id}/preview`)).j.slides.length, 2); assert.equal((await get('/api/report-templates/nope/preview')).r.status, 404); assert.equal((await get(`/api/report-templates/${id}/asset/a9`)).r.status, 404);
+  assert.equal((await post('/api/reports', { template: 'social', range: '7d', look: 'nope' })).status, 404);
+  const rep = (await (await post('/api/reports', { template: 'social', range: '7d', look: id })).json()).report.id, d0 = await deck(rep); assert.equal(d0.template.id, id); assert.deepEqual(d0.overflow, []);
+  // beside the report: no AI, still a revision by the signed-in user
+  const spent = async () => (await get('/api/usage')).j.spentUsd, s0 = await spent(); assert.equal((await post(`/api/reports/${rep}/template`, { id: b })).status, 200); assert.equal(await spent(), s0);
+  const d1 = await deck(rep), last = (await log(rep)).at(-1); assert.equal(d1.template.name, 'Green'); assert.deepEqual(d1.slides.map((s) => s.title), d0.slides.map((s) => s.title)); assert.equal(last.user, 'demo'); assert.equal(last.changed, true);
+  assert.equal((await post(`/api/reports/${rep}/template`, { id: b })).status, 400); assert.equal((await post(`/api/reports/${rep}/template`, { id: 'standard' }, { Origin: 'http://evil.example' })).status, 403);
+  // through the agent
+  await (await post(`/api/reports/${rep}/edit`, { prompt: 'Use the brand look template' })).text(); assert.equal((await deck(rep)).template.id, 'standard'); assert.ok((await spent()) > s0);
+  await post(`/api/reports/${rep}/undo`, {}); assert.equal((await deck(rep)).template.id, b); await post(`/api/reports/${rep}/undo`, {}); assert.equal((await deck(rep)).template.id, id);
+  const f = Buffer.from(await (await fetch(`${base}/api/reports/${rep}/deck.pptx`)).arrayBuffer()); assert.equal(f.subarray(0, 2).toString(), 'PK');
+  // the default, taken from a report; new reports start with it; removing it falls back and leaves reports alone
+  assert.equal((await post('/api/report-template-default', { report: rep })).status, 200); assert.equal((await list()).default, id);
+  const next = (await (await post('/api/reports', { template: 'social', range: '7d' })).json()).report.id; assert.equal((await deck(next)).template.id, id);
+  assert.equal((await post(`/api/report-templates/${id}`, { name: 'House', color: '#1B5E20' })).status, 200); const del = (x, h = {}) => fetch(`${base}/api/report-templates/${x}`, { method: 'DELETE', headers: { Origin: base, ...h } });
+  assert.equal((await del(id, { Origin: 'http://evil.example' })).status, 403); for (const x of [id, b]) assert.equal((await del(x)).status, 200); assert.equal((await del(id)).status, 404);
+  assert.equal((await list()).default, 'standard'); assert.equal((await deck(rep)).template.name, 'Rumah Gaya ✓');
+});
+
+test('new report with the agent: a description becomes a plan, the plan can be changed, and the report follows it', async () => {
+  const ask = async (b, h) => { const r = await post('/api/ai/report-plan', b, h); return { s: r.status, j: await r.json() }; }, spent = async () => (await get('/api/usage')).j.spentUsd;
+  assert.equal((await ask({ prompt: ' ' })).s, 400); assert.equal((await ask({ prompt: 'x' }, { Origin: 'http://evil.example' })).s, 403);
+  const n0 = (await get('/api/reports')).j.reports.length, s0 = await spent(), q = await ask({ prompt: 'hello' }); assert.equal(q.j.plan, null); assert.match(q.j.reply, /What is the report for/);
+  const a = await ask({ prompt: 'How do we compare with a competitor?' }), s1 = await spent(); assert.ok(Math.abs(s1 - s0 - a.j.costUsd - q.j.costUsd) < 1e-9); assert.ok(a.j.costUsd > 0);
+  assert.equal(a.j.plan.template, 'competitive'); assert.equal(a.j.plan.look, 'standard'); assert.deepEqual(a.j.plan.outline.map((x) => x.id || x.label), ['cover', 'summary', 'actions', 'about', 'Content plan']);
+  const b = await ask({ prompt: 'Make it a month', current: a.j.plan }); assert.equal(b.j.plan.range, '30d'); assert.deepEqual(b.j.plan.outline, a.j.plan.outline); assert.equal(b.j.plan.title, a.j.plan.title);
+  assert.equal((await get('/api/reports')).j.reports.length, n0, 'planning writes no report');
+  const made = await post('/api/reports', { ...a.j.plan }), j = await made.json(); assert.equal(made.status, 201, JSON.stringify(j)); assert.equal(j.report.title, 'A sample plan');
+  const d = (await get(`/api/reports/${j.report.id}/deck`)).j; assert.ok(d.slides.some((x) => /^own/.test(x.id))); assert.ok(!d.slides.some((x) => x.id === 'channels')); assert.deepEqual(d.overflow, []);
+});
+
+test('report outline: pages left out, moved and added at creation; a default is saved and cleared', async () => {
+  const tpl = async () => (await get('/api/reports/templates')).j.templates.find((t) => t.id === 'campaign'), outline = [{ id: 'themes' }, { id: 'summary' }, { own: true, label: 'Content plan', ask: 'Ideas for next week' }];
+  assert.equal((await tpl()).outline, null); assert.equal((await post('/api/reports/outline', { template: 'campaign', outline })).status, 200); assert.equal((await tpl()).outline.length, 4);
+  const made = await (await post('/api/reports', { template: 'campaign', range: '7d', outline })).json(), d = (await get(`/api/reports/${made.report.id}/deck`)).j;
+  assert.deepEqual(d.slides.map((s) => s.label).slice(2), [d.slides[2].label, 'Content plan']); assert.equal(d.slides.length, 4); assert.equal(made.report.params.missing, undefined);
+  await post('/api/reports/outline', { template: 'campaign', outline: null }); assert.equal((await tpl()).outline, null); assert.equal((await post('/api/reports/outline', { template: 'nope', outline })).status, 400);
+});
+
+test('engagement and comments are read for social posts only', async () => {
+  const news = (await get('/api/mentions?range=7d&size=10&channel=3')).j.mentions[0];
+  assert.equal((await (await post('/api/posts/engagement', { ids: [news.id] })).json()).results[0].status, 'not-social');
+  assert.equal((await (await post('/api/posts/comments', { ids: [news.id] })).json()).results[0].status, 'not-social');
+});
+
+test('deck reports: every type in the Report Library is made, and shares one reading of the posts', async () => {
+  const all = (await get('/api/reports/templates')).j.templates; assert.equal(all.length, 7); assert.ok(all.every((t) => t.deck));
+  for (const t of all.filter((x) => x.id !== 'campaign')) {
+    const made = await post('/api/reports', { template: t.id, range: '7d' }), j = await made.json(); assert.equal(made.status, 201, `${t.id}: ${JSON.stringify(j)}`);
+    const d = (await get(`/api/reports/${j.report.id}/deck`)).j; assert.ok(d.slides.length >= 7, `${t.id}: ${d.slides.length} pages`); assert.deepEqual(d.overflow, [], t.id);
+    assert.ok(!/undefined|NaN|\[object/.test(JSON.stringify(d.slides)), `${t.id}: a value is missing on a page`);
+    for (const q of ['', '?for=slides']) { const r = await fetch(`${base}/api/reports/${j.report.id}/deck.pptx${q}`); assert.equal(r.status, 200, t.id); assert.equal(Buffer.from(await r.arrayBuffer()).subarray(0, 2).toString(), 'PK'); }
+    const text = (await get(`/api/reports/${j.report.id}`)).j.report.body; assert.ok(text.length > 100 && !/undefined|\[object/.test(text), `${t.id}: ${text.slice(0, 200)}`);
+  }
 });
 
 test('dashboards: AI builder (describe and interview), widget data tallies, save, edit, delete', async () => {
@@ -383,6 +502,7 @@ test('AI connector (MCP): initialise, list tools, call tools with a key', async 
   assert.ok((await call('compare_campaigns', { range: '7d' })).data.data.length > 0);
   assert.ok((await rpc({ jsonrpc: '2.0', id: 4, method: 'tools/call', params: { name: 'delete_everything' } })).j.error);
   assert.ok((await rpc({ jsonrpc: '2.0', id: 5, method: 'resources/list' })).j.error);
+  assert.deepEqual((await get('/api/keys')).j.tools, tools.map((t) => t.name), 'Setup lists the tools the connector has');
   // No key, or a page on another site: refused.
   assert.equal((await fetch(`${base}/api/mcp`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' })).status, 401);
   assert.equal((await rpc({ jsonrpc: '2.0', id: 6, method: 'ping' }, { Origin: 'http://evil.example' })).status, 403);
@@ -892,10 +1012,16 @@ test('My Data actions: engagement update, comments, follow and bulk exclude over
   // Comments: read once, counted once, and text stays text.
   const plan = (await call('/api/posts/plan', { ids: [x.id, yt.id] })).j;
   assert.deepEqual([plan.posts, plan.live, plan.maxCostUsd], [2, 1, 0]);
+  const qb = (await get('/api/quota')).j.messages;
   const c1 = (await call('/api/posts/comments', { ids: [yt.id, x.id, yt2.id] })).j.results;
+  const qa = (await get('/api/quota')).j.messages;
+  assert.deepEqual([qa.posts, qa.comments, qa.used], [qb.posts, qb.comments + 3, qb.used + 3], 'retrieved comments count towards the data quota');
   assert.deepEqual(c1.map((r) => [r.status, r.total, r.added, r.reason]), [['ok', 3, 3, null], ['ok', 0, 0, 'no-source'], ['ok', 0, 0, null]]);
   assert.match(c1[2].note, /switched off/);
   assert.equal((await call('/api/posts/comments', { ids: [yt.id] })).j.results[0].added, 0, 'the same comments are not counted again');
+  assert.equal((await get('/api/quota')).j.messages.used, qa.used, 'reading them again adds nothing');
+  assert.equal((await call('/api/deleted', { ids: [yt.id] })).j.returned, 4, 'the post and its 3 comments');
+  assert.equal((await call('/api/deleted/restore', { ids: [yt.id] })).j.quota.messages.used, qa.used);
   const ca = (await get(`/api/posts/${yt.id}/activity`)).j.comments;
   assert.equal(ca.items.length, 3);
   assert.ok(ca.items.every((c) => c.source === 'live' && typeof c.text === 'string'));
@@ -936,9 +1062,58 @@ test('secrets never appear in any response or log line', async () => {
   assert.equal(typeof st.openrouter.prewrite, 'boolean');
 });
 
+// After the AI tagging test, which counts the running total from zero (own tags are charged to it too), and before
+// the rate limit test, which uses up the AI requests.
+test('post checks: noise rules, own sentiment and own tags', async () => {
+  const job = (j) => get(`/api/checks/${j}`).then((r) => r.j), save = async (j, b) => { const r = await post(`/api/checks/${j}`, b); return { status: r.status, j: await r.json() }; };
+  const all = async (q = '') => (await get(`/api/mentions?range=7d&size=500${q}`)).j;
+  const before = await all(), usage0 = (await get('/api/usage')).j.spentUsd;
+  let n = await job('noise');
+  assert.equal(n.enabled, false, 'off until someone switches it on');
+  assert.equal(n.running, false, 'and it does not say it is reading while it is off');
+  assert.deepEqual(n.items.map((x) => x.name), ['Non SEA languages', 'Prohibited themes', 'E-commerce sellers', 'Job vacancies']);
+  assert.equal((await save('noise', { items: [{ name: '', prompt: 'x' }] })).status, 400);
+  assert.equal((await save('noise', { items: [{ name: 'A', prompt: 'x'.repeat(1201) }] })).status, 400);
+  assert.equal((await save('noise', { items: [{ name: 'A', prompt: 'x' }, { name: 'a', prompt: 'y' }] })).status, 400);
+  assert.equal((await post('/api/checks/nothing', {})).status, 404);
+  // trying a rule changes nothing
+  const tried = await (await post('/api/ai/checks/noise/try', { items: n.items })).json();
+  assert.ok(tried.posts.length > 5 && tried.posts.some((x) => x.result === 'Job vacancies') && tried.posts.every((x) => x.result !== 'Non SEA languages'), 'the language rule needs the post language to agree');
+  assert.equal((await all()).total, before.total);
+  // switched on: posts that match go to Noise, with the rule as the reason
+  await save('noise', { enabled: true, window: '7d' }); await app.checks.done();
+  n = await job('noise');
+  const jobs = n.items.find((x) => x.id === 'jobs').marked, gone = (await get('/api/deleted')).j.deleted.filter((x) => x.reason === 'AI Noise: Job vacancies');
+  assert.ok(jobs > 0); assert.equal(gone.length, jobs); assert.equal((await all()).total, before.total - jobs); assert.equal(n.posts.pending, 0); assert.ok(n.spentUsd > 0);
+  // restored posts are not marked again, not even after the rules change
+  const back = await (await post('/api/checks/noise/restore', { rule: 'jobs' })).json();
+  assert.equal(back.restored, jobs); assert.equal((await all()).total, before.total);
+  await save('noise', { items: [...n.items.map(({ id, name, prompt, on }) => ({ id, name, prompt, on })), { name: 'Property ads', prompt: 'Houses for sale.' }] }); await app.checks.done();
+  const again = new Set((await get('/api/deleted')).j.deleted.map((x) => x.id)); assert.ok(gone.every((x) => !again.has(x.id)), 'a restored post stays');
+  await save('noise', { enabled: false }); await post('/api/checks/noise/restore', { rule: 'jobs' });
+  assert.equal((await all()).total, before.total);
+  // sentiment: own prompt replaces the default everywhere; default brings it back; a sync keeps the original
+  const sp = await save('sentiment', { items: [{ name: 'Ours', prompt: 'Everything is negative.' }], window: '7d' });
+  assert.equal(sp.j.active, null); assert.deepEqual((await all()).sentimentCounts, before.sentimentCounts, 'saving a prompt changes nothing');
+  await save('sentiment', { active: sp.j.items[0].id }); await app.checks.done();
+  const neg = await all(); assert.equal(neg.sentimentCounts.negative, before.total); assert.equal((await get('/api/overview?range=7d')).j.overview.sentiment.negative, neg.total);
+  const one = app.store.getMention(neg.mentions[0].id); assert.equal(one.sentiment, 'negative'); app.store.upsertMention(one, null);
+  await save('sentiment', { active: null }); assert.deepEqual((await all()).sentimentCounts, before.sentimentCounts);
+  // own tags: on the post and as a filter; made-up letters are dropped; charged with AI tagging
+  const cap = (await get('/api/tagging')).j.capUsd; await post('/api/tagging', { capUsd: 50 });
+  const tg = await save('tags', { items: [{ name: 'Purchase intent', prompt: 'Wants to buy.' }], enabled: true, window: '7d' }); await app.checks.done();
+  const tagged = await all(`&tag=${tg.j.items[0].id}`);
+  assert.ok(tagged.total > 0 && tagged.total < before.total && tagged.mentions.every((m) => m.ownTags.length === 1 && m.ownTags[0] === 'Purchase intent'));
+  await save('tags', { enabled: false, items: [] }); await post('/api/tagging', { capUsd: cap }); assert.ok((await all()).mentions.every((m) => !m.ownTags));
+  assert.equal((await get('/api/usage')).j.spentUsd, usage0, 'reading posts is not charged to the AI allowance');
+  // a limit of zero stops it
+  await save('noise', { capUsd: 0, enabled: true }); assert.equal((await job('noise')).capReached, true); assert.equal((await post('/api/ai/checks/noise/try', { items: n.items })).status, 402);
+  await save('noise', { capUsd: 1, enabled: false });
+});
+
 test('AI rate limit kicks in', async () => {
   let last;
-  for (let i = 0; i < 70 && last?.status !== 429; i++) last = await post('/api/ai/summary', { range: 'today' });
+  for (let i = 0; i < 130 && last?.status !== 429; i++) last = await post('/api/ai/summary', { range: 'today' });
   assert.equal(last.status, 429);
 });
 

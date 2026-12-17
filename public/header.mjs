@@ -1,5 +1,5 @@
 // Header, ported from the canvas board markup (Home.dc.html <header>), bound to live state.
-import { html, useApp, useData, useState, useRef, useEffect, useOutside, pref, fmtTime, fmtN, fmtUsd, api } from './lib.mjs';
+import { html, useApp, useData, useState, useRef, useEffect, useOutside, pref, fmtTime, fmtN, fmtCredits, creditsNumber, toCredits, fromCredits, api } from './lib.mjs';
 
 const svg = (d, size = 16, extra = '') => html`<svg aria-hidden="true" width=${size} height=${size} viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style=${extra}>${d}</svg>`;
 const I = {
@@ -31,7 +31,12 @@ function useMenu() {
   useOutside(ref, () => setOpen(false), open);
   // On narrow screens header menus are pinned to both screen edges just below their button (see .hdr-pop).
   const toggle = () => {
-    if (!open && ref.current) document.documentElement.style.setProperty('--pop-top', `${Math.round(ref.current.getBoundingClientRect().bottom + 8)}px`);
+    // On medium widths the header wraps and its buttons move left: shift a menu that would run off the left edge
+    // (the widest menu is 400px).
+    if (!open && ref.current) {
+      const box = ref.current.getBoundingClientRect(), root = document.documentElement.style;
+      root.setProperty('--pop-top', `${Math.round(box.bottom + 8)}px`); root.setProperty('--pop-shift', `${Math.max(0, Math.round(412 - box.right))}px`);
+    }
     setOpen(!open);
   };
   return { open, ref, toggle, close: () => setOpen(false) };
@@ -54,7 +59,7 @@ function SignOut({ style, tile }) {
   return html`<button type="button" style=${style} onClick=${out}><span style=${tile}>${svg(html`<path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4M16 17l5-5-5-5M21 12H9"/>`)}</span><span style="flex: 1">Sign out${s.data.user ? ` (${s.data.user})` : ''}</span></button>`;
 }
 
-// Total data: how many mentions the app holds, as a ring against the plan's message quota. Opens Plan and quota.
+// Total data: how many mentions and retrieved comments the app holds, as a ring against the plan's message quota. Opens Plan and quota.
 function DataGauge() {
   const q = useData('/api/quota');
   useEffect(() => {
@@ -68,7 +73,7 @@ function DataGauge() {
   const used = d.limit ? Math.min(1, d.used / d.limit) : 0;
   const tone = d.full ? 'var(--neg)' : d.percent >= 90 ? '#F0A63A' : 'var(--cta)';
   const R = 8, C = 2 * Math.PI * R;
-  const label = `Total data: ${fmtN(d.used)} of ${fmtN(d.limit)} mentions in the plan (${d.percent}% used)`;
+  const label = `Total data: ${fmtN(d.used)} of ${fmtN(d.limit)} messages in the plan (${d.percent}% used): ${fmtN(d.posts)} ${d.posts === 1 ? 'mention' : 'mentions'} and ${fmtN(d.comments)} retrieved ${d.comments === 1 ? 'comment' : 'comments'}`;
   return html`<a href="/setup#quota" class="glass" aria-label=${label} title=${label}
     style="height: 40px; padding: 0 12px 0 8px; border-radius: 999px; color: var(--text); display: inline-flex; align-items: center; gap: 8px; font-size: 12px; font-weight: 700; font-variant-numeric: tabular-nums">
     <svg aria-hidden="true" width="24" height="24" viewBox="0 0 24 24" style="transform: rotate(-90deg)">
@@ -102,32 +107,32 @@ function UsageGauge() {
     setBusy(true);
     try { await api(path, { method: 'POST', body }); u.reload(); notify({ msg }); } catch (e) { notify({ msg: e.message }); } finally { setBusy(false); }
   };
-  const label = `AI usage: ${fmtUsd(d.remainingUsd)} left of ${fmtUsd(d.budgetUsd)}`;
+  const label = `AI credits: ${creditsNumber(d.remainingUsd)} left of ${creditsNumber(d.budgetUsd)}`;
   return html`<div style="position: relative" ref=${m.ref}>
-    <button type="button" class="glass" onClick=${() => { setDraft(String(d.budgetUsd)); m.toggle(); }} aria-haspopup="dialog" aria-expanded=${m.open} aria-label=${label} title=${label}
+    <button type="button" class="glass" onClick=${() => { setDraft(String(Math.round(toCredits(d.budgetUsd)))); m.toggle(); }} aria-haspopup="dialog" aria-expanded=${m.open} aria-label=${label} title=${label}
       style="height: 40px; padding: 0 12px 0 8px; border-radius: 999px; color: var(--text); display: inline-flex; align-items: center; gap: 8px; font-size: 12px; font-weight: 700; font-variant-numeric: tabular-nums">
       <svg aria-hidden="true" width="24" height="24" viewBox="0 0 24 24" style="transform: rotate(-90deg)">
         <circle cx="12" cy="12" r=${R} fill="none" stroke="var(--track)" stroke-width="3.5" />
         <circle cx="12" cy="12" r=${R} fill="none" stroke=${tone} stroke-width="3.5" stroke-linecap="round" stroke-dasharray=${`${(C * left).toFixed(2)} ${C.toFixed(2)}`} />
       </svg>
-      <span style="display: flex; flex-direction: column; align-items: flex-start; line-height: 1.1"><span>${fmtUsd(d.remainingUsd)}</span><span style="font-size: 10px; font-weight: 600; color: var(--label)">AI left</span></span>
+      <span style="display: flex; flex-direction: column; align-items: flex-start; line-height: 1.1"><span>${creditsNumber(d.remainingUsd)}</span><span style="font-size: 10px; font-weight: 600; color: var(--label)">AI credits</span></span>
     </button>
-    ${m.open ? html`<div role="dialog" aria-label="AI usage" class="hdr-pop" style=${`${POP} right: 0; width: min(380px, calc(100vw - 28px)); box-sizing: border-box; border-radius: 18px; padding: 16px; text-align: left; display: flex; flex-direction: column; gap: 14px`}>
+    ${m.open ? html`<div role="dialog" aria-label="AI credits" class="hdr-pop" style=${`${POP} right: 0; width: min(380px, calc(100vw - 28px)); box-sizing: border-box; border-radius: 18px; padding: 16px; text-align: left; display: flex; flex-direction: column; gap: 14px`}>
       <div>
-        <div style="font-family: var(--font-d); font-weight: 700; font-size: 16px">AI usage</div>
-        <p style="margin: 4px 0 0; font-size: 12px; line-height: 1.45; color: var(--muted)">Spent on AI features, counted down from your allowance.</p>
+        <div style="font-family: var(--font-d); font-weight: 700; font-size: 16px">AI credits</div>
+        <p style="margin: 4px 0 0; font-size: 12px; line-height: 1.45; color: var(--muted)">Used by AI features, counted down from your allowance.</p>
       </div>
       <div>
-        <div style="display: flex; align-items: baseline; gap: 6px; font-variant-numeric: tabular-nums"><span style="font-family: var(--font-d); font-size: 26px; font-weight: 700">${fmtUsd(d.spentUsd)}</span><span style="font-size: 13px; color: var(--muted)">used of ${fmtUsd(d.budgetUsd)}</span><span style=${`margin-left: auto; font-size: 13px; font-weight: 700; color: ${tone}`}>${fmtUsd(d.remainingUsd)} left</span></div>
+        <div style="display: flex; align-items: baseline; gap: 6px; font-variant-numeric: tabular-nums"><span style="font-family: var(--font-d); font-size: 26px; font-weight: 700">${creditsNumber(d.spentUsd)}</span><span style="font-size: 13px; color: var(--muted)">used of ${creditsNumber(d.budgetUsd)}</span><span style=${`margin-left: auto; font-size: 13px; font-weight: 700; color: ${tone}`}>${creditsNumber(d.remainingUsd)} left</span></div>
         <div role="img" aria-label=${`${Math.round(used * 100)}% of the allowance used`} style="height: 8px; border-radius: 999px; background: var(--track); overflow: hidden; margin-top: 8px"><span style=${`display: block; height: 100%; width: ${(used * 100).toFixed(1)}%; background: ${tone}`}></span></div>
         ${d.since ? html`<div style="margin-top: 8px; font-size: 12px; color: var(--muted)">Since ${hm(d.since)}</div>` : null}
       </div>
-      ${d.byAction.length ? html`<div>${d.byAction.map((x) => html`<div style="display: flex; align-items: center; gap: 8px; padding: 6px 0; font-size: 13px; border-top: 1px solid var(--border)"><span style="flex: 1; min-width: 0">${x.label}</span><span style="font-weight: 700; font-variant-numeric: tabular-nums">${fmtUsd(x.costUsd)}</span></div>`)}</div>` : null}
-      <form onSubmit=${(e) => { e.preventDefault(); save('/api/usage/budget', { budgetUsd: Number(draft) }, 'AI allowance updated.'); }} style="display: flex; align-items: flex-end; gap: 8px; padding-top: 12px; border-top: 1px solid var(--border)">
-        <label style="flex: 1; display: flex; flex-direction: column; gap: 4px; font-size: 12px; color: var(--muted)">Allowance (USD)
-          <input type="number" min="0.5" max="10000" step="0.5" value=${draft} onInput=${(e) => setDraft(e.currentTarget.value)} style="height: 36px; padding: 0 10px; border-radius: 10px; border: 1px solid var(--border); background: var(--surface2); color: var(--text); font: inherit; font-size: 14px" /></label>
+      ${d.byAction.length ? html`<div>${d.byAction.map((x) => html`<div style="display: flex; align-items: center; gap: 8px; padding: 6px 0; font-size: 13px; border-top: 1px solid var(--border)"><span style="flex: 1; min-width: 0">${x.label}</span><span style="font-weight: 700; font-variant-numeric: tabular-nums">${creditsNumber(x.costUsd)}</span></div>`)}</div>` : null}
+      <form onSubmit=${(e) => { e.preventDefault(); save('/api/usage/budget', { budgetUsd: fromCredits(draft) }, 'AI allowance updated.'); }} style="display: flex; align-items: flex-end; gap: 8px; padding-top: 12px; border-top: 1px solid var(--border)">
+        <label style="flex: 1; display: flex; flex-direction: column; gap: 4px; font-size: 12px; color: var(--muted)">Allowance (credits)
+          <input type="number" min="50" max="1000000" step="1" value=${draft} onInput=${(e) => setDraft(e.currentTarget.value)} style="height: 36px; padding: 0 10px; border-radius: 10px; border: 1px solid var(--border); background: var(--surface2); color: var(--text); font: inherit; font-size: 14px" /></label>
         <button class="btn btn-cta" disabled=${busy}>Save</button>
-        <button type="button" class="btn" disabled=${busy || !d.spentUsd} title="Count from $0 again" onClick=${() => { if (confirm('Start counting AI usage from $0 again?')) save('/api/usage/restart', {}, 'AI usage restarted from $0.'); }}>Restart</button>
+        <button type="button" class="btn" disabled=${busy || !d.spentUsd} title="Count from zero again" onClick=${() => { if (confirm('Start counting AI credits from zero again?')) save('/api/usage/restart', {}, 'AI credits are counted from zero again.'); }}>Restart</button>
       </form>
       ${d.remainingUsd <= 0 ? html`<p role="alert" style="margin: 0; font-size: 12px; color: var(--neg-text)">The allowance is used up, so AI actions are paused. Raise it or restart the count.</p>` : null}
     </div>` : null}
@@ -206,7 +211,7 @@ export function Header({ path, lang, setLang, theme, setTheme }) {
       ${notif.open ? html`<div role="dialog" aria-label=${t.notifT} class="hdr-pop" style=${`${POP} right: 0; width: min(400px, calc(100vw - 28px)); box-sizing: border-box; border-radius: 18px; overflow: hidden; text-align: left`}>
         <div style="padding: 14px 16px 10px; border-bottom: 1px solid var(--border)"><span style="font-family: var(--font-d); font-weight: 700; font-size: 16px">${t.notifT}</span></div>
         <div style="max-height: 420px; overflow-y: auto">
-          ${!items.length ? html`<p style="margin: 0; padding: 20px 16px; font-size: 13px; color: var(--muted)">Nothing yet. Exports and AI reports you make show up here.</p>` : items.map((nx) => html`
+          ${!items.length ? html`<p style="margin: 0; padding: 20px 16px; font-size: 13px; color: var(--muted)">Nothing yet. Exports and reports you make show up here.</p>` : items.map((nx) => html`
             <div style=${`display: flex; gap: 12px; padding: 12px 16px; border-bottom: 1px solid var(--border); background: ${nx.at > seen ? 'var(--cta-soft)' : 'transparent'}`}>
               <span style="flex: none; width: 34px; height: 34px; border-radius: 999px; background: var(--cta-soft); color: var(--accent-text); display: inline-flex; align-items: center; justify-content: center">${svg(nx.icon)}</span>
               <div style="flex: 1; min-width: 0">

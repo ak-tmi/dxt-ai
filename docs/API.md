@@ -3,7 +3,7 @@
 Read your campaign data from your own systems. Ten endpoints, JSON over HTTPS, read-only.
 
 - **Base address:** the address of your DXT360 app, for example `http://localhost:5360` for this prototype.
-- **Key:** create one under Setup → API and AI connector. A key can be limited to some campaigns. It is shown once.
+- **Key:** create one under Setup → MCP (the API uses the same keys). A key can be limited to some campaigns. It is shown once.
 - **Limits:** no quota on the number of calls. `messages` returns at most 50 messages per call; page with `cursor`.
   The server's general burst protection (600 requests a minute per address) still applies.
 

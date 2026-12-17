@@ -2,7 +2,7 @@
 export const I18N = {
  "EN": {
   "attr": "en",
-  "dashboard": "Dashboard",
+  "dashboard": "Dashboards",
   "search": "Search",
   "library": "Library",
   "mydata": "My Data",

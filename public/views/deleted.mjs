@@ -2,6 +2,7 @@
 import { html, useApp, useData, api, useState, CHANNELS, CHANNEL_ORDER, CHANNEL_COLOR, SENT_TONE, initials, safeUrl } from '../lib.mjs';
 import { Loading, ErrorBox, Avatar, CampTag, PostTime, LangTag } from '../components.mjs';
 import { SubNav, useSideCounts } from './mydata.mjs';
+import { ConfirmDialog } from './postactions.mjs';
 
 const RESTORE_ICON = html`<svg aria-hidden="true" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12a9 9 0 1 0 3-6.7L3 8"/><path d="M3 3v5h5"/></svg>`;
 const CHECK = (op) => html`<svg aria-hidden="true" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3.5" stroke-linecap="round" stroke-linejoin="round" style=${`opacity: ${op}`}><path d="m5 12 5 5 9-10"/></svg>`;
@@ -14,7 +15,7 @@ export function Deleted() {
   const [chan, setChan] = useState('all');
   const [q, setQ] = useState('');
   const [sel, setSel] = useState([]);
-  const [confirm, setConfirm] = useState(false);
+  const [confirm, setConfirm] = useState(false), [ask, setAsk] = useState(null);
   const list = data?.deleted || [];
   const days = data?.retentionDays || 30;
   const shown = list.filter((x) => (chan === 'all' || x.channelId === chan) && (!q || `${x.mention.title || ''} ${x.mention.text} ${x.author}`.toLowerCase().includes(q.toLowerCase())));
@@ -32,6 +33,7 @@ export function Deleted() {
   const now = Date.now();
 
   return html`
+  ${ask ? html`<${ConfirmDialog} title=${`Restore ${ask.length} ${ask.length === 1 ? 'post' : 'posts'}?`} text=${`Are you sure you want to restore ${ask.length === 1 ? 'this post' : 'these posts'} to My Data?`} yes=${t.restore} onYes=${() => restore(ask)} onClose=${() => setAsk(null)} />` : null}
   <div style="min-width: 0">
     <h1 style="margin: 0; font-family: var(--font-d); font-weight: 800; font-size: 36px; letter-spacing: -0.025em; line-height: 1.15">${t.rawData}</h1>
   </div>
@@ -58,7 +60,7 @@ export function Deleted() {
       </label>
       ${n ? html`<div style="margin-left: auto; display: flex; flex-wrap: wrap; align-items: center; gap: 8px">
         <span style="font-size: 13px; font-weight: 600; color: var(--text)">${n} ${n === 1 ? 'post' : 'posts'} selected</span>
-        <button type="button" onClick=${() => restore(selShown)} style="height: 36px; padding: 0 14px; border-radius: 999px; border: 0; background: var(--cta); color: var(--on-cta); font-size: 13px; font-weight: 700; display: inline-flex; align-items: center; gap: 6px">${RESTORE_ICON}${t.restore}</button>
+        <button type="button" onClick=${() => setAsk(selShown)} style="height: 36px; padding: 0 14px; border-radius: 999px; border: 0; background: var(--cta); color: var(--on-cta); font-size: 13px; font-weight: 700; display: inline-flex; align-items: center; gap: 6px">${RESTORE_ICON}${t.restore}</button>
         <button type="button" onClick=${() => setConfirm(true)} style="height: 36px; padding: 0 14px; border-radius: 999px; border: 1px solid var(--neg-text); background: transparent; color: var(--neg-text); font-size: 13px; font-weight: 700">Delete permanently</button>
       </div>` : list.length ? html`<span style="margin-left: auto; font-size: 12px; color: var(--label)">Showing ${shown.length} ${shown.length === 1 ? 'post' : 'posts'}${chan === 'all' ? '' : ` on ${CHANNELS[chan]}`} of ${list.length} marked as noise</span>` : null}
     </div>
@@ -100,7 +102,7 @@ export function Deleted() {
               <td style="padding: 14px; width: 210px"><div style="display: flex; align-items: center; gap: 10px">
                 <${Avatar} name=${x.author} channelId=${x.channelId} src=${m.avatar} size=${32} />
                 <div style="min-width: 0"><div style="font-weight: 700; color: var(--text)">${x.author}</div><div style="font-size: 12px; color: var(--label)">${CHANNELS[x.channelId]}${m.type ? ` · ${m.type}` : ''}</div></div></div></td>
-              <td style="padding: 14px; width: 220px"><div style="color: var(--text); font-weight: 600; white-space: nowrap">You</div>${x.reason ? html`<div style="margin-top: 4px; font-size: 12px; color: var(--muted); line-height: 1.45">${x.reason}</div>` : null}</td>
+              <td style="padding: 14px; width: 220px"><div style="color: var(--text); font-weight: 600; white-space: nowrap">${/^AI Noise: /.test(x.reason || '') ? 'AI Noise' : 'You'}</div>${x.reason ? html`<div style="margin-top: 4px; font-size: 12px; color: var(--muted); line-height: 1.45">${x.reason.replace(/^AI Noise: /, '')}</div>` : null}</td>
               <td style="padding: 14px; white-space: nowrap; color: var(--muted); font-variant-numeric: tabular-nums">${fmt(x.createdAt)}</td>
               <td style="padding: 14px; white-space: nowrap">
                 <div style=${`font-weight: 700; color: ${leftC}; font-variant-numeric: tabular-nums`}>In ${left} ${left === 1 ? 'day' : 'days'}</div>

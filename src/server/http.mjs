@@ -49,6 +49,14 @@ export async function readJson(req, limit = 64 * 1024) {
   try { return JSON.parse(Buffer.concat(chunks).toString('utf8') || '{}'); } catch { throw new HttpError(400, 'Invalid JSON'); }
 }
 
+// A file sent as it is, such as an uploaded PowerPoint file.
+export async function readFile(req, limit, message = 'This file is too large') {
+  if (Number(req.headers['content-length'] || 0) > limit) throw new HttpError(413, message);
+  let size = 0; const chunks = [];
+  for await (const c of req) { size += c.length; if (size > limit) throw new HttpError(413, message); chunks.push(c); }
+  return Buffer.concat(chunks);
+}
+
 export function cspHeader({ scriptHashes = [] } = {}) {
   return [
     "default-src 'self'",

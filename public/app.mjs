@@ -14,6 +14,7 @@ import { Exports } from './views/exports.mjs';
 import { Setup } from './views/setup.mjs';
 import { Header } from './header.mjs';
 import { PrintMyData } from './views/print.mjs';
+import { PrintReport } from './views/deck.mjs';
 import { DashboardNew, DashboardView } from './views/dashboards.mjs';
 import { Comparison } from './views/compare.mjs';
 import { Entities } from './views/entities.mjs';
@@ -75,7 +76,7 @@ function App() {
 
   // Print pages: just the sheet, without the header, banners, agent or toasts.
   if (path.startsWith('/print/')) {
-    return html`<${AppCtx.Provider} value=${ctx}>${path === '/print/my-data' ? html`<${PrintMyData} />` : html`<${NotFound} />`}<//>`;
+    return html`<${AppCtx.Provider} value=${ctx}>${path === '/print/my-data' ? html`<${PrintMyData} />` : path === '/print/report' ? html`<${PrintReport} />` : html`<${NotFound} />`}<//>`;
   }
 
   return html`<${AppCtx.Provider} value=${ctx}>

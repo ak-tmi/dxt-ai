@@ -41,6 +41,13 @@ export function openStore(file, { retentionDays = 30, now = () => Date.now() } =
     CREATE TABLE IF NOT EXISTS reports (
       id TEXT PRIMARY KEY, title TEXT NOT NULL, template TEXT NOT NULL, params TEXT NOT NULL,
       body TEXT NOT NULL, model TEXT NOT NULL, created_at INTEGER NOT NULL);
+    CREATE TABLE IF NOT EXISTS report_assets (
+      report_id TEXT NOT NULL, key TEXT NOT NULL, type TEXT NOT NULL, w INTEGER NOT NULL, h INTEGER NOT NULL, body BLOB NOT NULL, PRIMARY KEY (report_id, key));
+    CREATE TABLE IF NOT EXISTS report_templates (id TEXT PRIMARY KEY, name TEXT NOT NULL, source TEXT NOT NULL, url TEXT, hash TEXT NOT NULL, color TEXT, look TEXT NOT NULL, notes TEXT NOT NULL, user TEXT, created_at INTEGER NOT NULL);
+    CREATE TABLE IF NOT EXISTS report_revisions (
+      id INTEGER PRIMARY KEY AUTOINCREMENT, report_id TEXT NOT NULL, at INTEGER NOT NULL, user TEXT, prompt TEXT NOT NULL, reply TEXT NOT NULL,
+      changes TEXT NOT NULL, refused TEXT NOT NULL, before TEXT, undone INTEGER NOT NULL DEFAULT 0);
+    CREATE INDEX IF NOT EXISTS report_revisions_report ON report_revisions(report_id, id);
     CREATE TABLE IF NOT EXISTS ai_usage (
       id INTEGER PRIMARY KEY AUTOINCREMENT, at INTEGER NOT NULL, action TEXT NOT NULL, label TEXT, model TEXT,
       prompt_tokens INTEGER NOT NULL, completion_tokens INTEGER NOT NULL, cost_usd REAL NOT NULL, estimated INTEGER NOT NULL DEFAULT 0);
@@ -77,12 +84,16 @@ export function openStore(file, { retentionDays = 30, now = () => Date.now() } =
     CREATE TABLE IF NOT EXISTS follows (
       id TEXT PRIMARY KEY, started_at INTEGER NOT NULL, slot INTEGER NOT NULL DEFAULT 0, next_at INTEGER, status TEXT NOT NULL,
       runs INTEGER NOT NULL DEFAULT 0, last_at INTEGER, error TEXT);
+    CREATE TABLE IF NOT EXISTS post_checks (job TEXT NOT NULL, id TEXT NOT NULL, ver TEXT NOT NULL, v TEXT, at INTEGER NOT NULL, PRIMARY KEY (job, id));
     CREATE TABLE IF NOT EXISTS dashboards (
       id TEXT PRIMARY KEY, title TEXT NOT NULL, spec TEXT NOT NULL, created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL);
   `);
   // Unicode-aware lowercase for full-text search (SQLite's lower() only folds A-Z, missing letters like Đ or Ö).
   const LOWER = typeof db.function === 'function' ? (db.function('ulower', { deterministic: true }, (x) => (x == null ? x : String(x).toLowerCase())), 'ulower') : 'lower';
   // Columns added for the split storage; existing rows are converted once (see migrate below).
+  // What a request to the report agent cost, and its wording as a change for every new report, once asked for (added later).
+  const rcols = new Set(db.prepare('PRAGMA table_info(report_revisions)').all().map((c) => c.name));
+  for (const [c, type] of [['cost_usd', 'REAL'], ['standing', 'TEXT']]) if (!rcols.has(c)) db.exec(`ALTER TABLE report_revisions ADD COLUMN ${c} ${type}`);
   const cols = new Set(db.prepare('PRAGMA table_info(mentions)').all().map((c) => c.name));
   for (const [c, type] of [['body', 'TEXT'], ['s_title', 'TEXT'], ['s_author', 'TEXT'], ['raw', 'BLOB']]) if (!cols.has(c)) db.exec(`ALTER TABLE mentions ADD COLUMN ${c} ${type}`);
   {
@@ -114,7 +125,18 @@ export function openStore(file, { retentionDays = 30, now = () => Date.now() } =
     metrics.engagement = metrics.likes + metrics.comments + metrics.shares;
     return { ...m, metrics };
   };
+  // What the post checks (checks.mjs) found, per job. A custom sentiment stands in for the one DXT360 sent while it
+  // is in use: the stored record keeps the original, and `sentiment0` carries it on the post shown.
+  const readMem = new Map();
+  let sentVer = null;
+  const reads = (job) => { if (!readMem.has(job)) readMem.set(job, new Map(db.prepare('SELECT id, ver, v FROM post_checks WHERE job = ?').all(job).map((r) => [r.id, { ver: r.ver, v: r.v === null ? null : JSON.parse(r.v) }]))); return readMem.get(job); };
+  const original = (m) => { if (m.sentiment0 === undefined) return m; const { sentiment0, ...x } = m; return { ...x, sentiment: sentiment0 }; };
+  const withSentiment = (m) => {
+    const base = original(m), r = sentVer ? reads('sentiment').get(m.id) : null;
+    return r?.v && r.ver === sentVer ? { ...base, sentiment: r.v, sentiment0: base.sentiment } : base;
+  };
   let followMem = null;
+  let commentMem = null, commentRev = 0;
   const followRow = (r) => ({ id: r.id, startedAt: r.started_at, slot: r.slot, nextAt: r.next_at, status: r.status, runs: r.runs, lastAt: r.last_at, error: r.error || null });
   const dayMs = 864e5;
   const accountKey = (channelId, author) => `${channelId}:${String(author).trim().toLowerCase()}`;
@@ -139,13 +161,14 @@ export function openStore(file, { retentionDays = 30, now = () => Date.now() } =
       // Built in full before it is published: if loading fails part-way, the next reader starts again instead of
       // working from a half-built index (which showed posts twice once new ones arrived).
       const items = [], ts = [], idx = new Map();
-      for (const r of q.all.iterate()) { const m = JSON.parse(r.data); items.push(m); ts.push(r.ts); idx.set(m.id, m); }
+      for (const r of q.all.iterate()) { const m = withSentiment(JSON.parse(r.data)); items.push(m); ts.push(r.ts); idx.set(m.id, m); }
       mem = { items, ts, idx };
     }
     return mem;
   }
   function memPut(m, t) {
     if (!mem) return; // not loaded yet: it will read this row when it loads
+    m = withSentiment(m);
     const old = mem.idx.get(m.id);
     if (old) {
       // Find the old record among those with its timestamp (they sit together in the sorted arrays).
@@ -154,6 +177,12 @@ export function openStore(file, { retentionDays = 30, now = () => Date.now() } =
     }
     const at = firstOlder(mem.ts, t);
     mem.items.splice(at, 0, m); mem.ts.splice(at, 0, t); mem.idx.set(m.id, m);
+  }
+  // Put another record in the place of one that is already in the index.
+  function swap(old, m) {
+    const ot = old.publishedAt ? Math.floor(Date.parse(old.publishedAt) / 1000) : 0;
+    for (let i = firstOlder(mem.ts, ot + 1); i < mem.items.length && mem.ts[i] >= ot; i++) if (mem.items[i] === old) { mem.items[i] = m; break; }
+    mem.idx.set(m.id, m);
   }
   const q = {
     has: db.prepare('SELECT 1 FROM mentions WHERE id = ?'),
@@ -172,7 +201,7 @@ export function openStore(file, { retentionDays = 30, now = () => Date.now() } =
     // ---- synced DXT360 mentions
     hasMention: (id) => Boolean(q.has.get(id)),
     upsertMention(m, raw = null) {
-      m = withLive(m, raw);
+      m = withLive(original(m), raw);
       const ts = m.publishedAt ? Math.floor(Date.parse(m.publishedAt) / 1000) : 0;
       const l = lite(m);
       q.upsert.run(m.id, ts, JSON.stringify(l), m.text || '', searchTitle(m), searchAuthor(m), raw ? zlib.deflateRawSync(JSON.stringify(raw)) : null);
@@ -215,8 +244,16 @@ export function openStore(file, { retentionDays = 30, now = () => Date.now() } =
         for (const c of list) { if (!has.get(postId, c.id)) added++; put.run(postId, c.id, c.author || null, c.handle || null, c.text, c.likes || 0, c.replies || 0, c.publishedAt || null, now(), now()); }
         db.exec('COMMIT');
       } catch (e) { db.exec('ROLLBACK'); throw e; }
+      if (added) { commentMem = null; commentRev++; }
       return added;
     },
+    // How many platform comments each post holds, for the data quota; `both` are the posts that also have replies
+    // DXT360 collected, where the same comment can be held twice. `commentRev` changes whenever the numbers may.
+    commentCounts() {
+      commentMem ||= { by: new Map(db.prepare('SELECT post_id, COUNT(*) AS n FROM comments GROUP BY post_id').all().map((r) => [r.post_id, r.n])) };
+      return { by: commentMem.by, both: commentMem.by.size ? new Set(db.prepare('SELECT DISTINCT parent FROM post_links WHERE parent IN (SELECT post_id FROM comments)').all().map((r) => r.parent)) : new Set() };
+    },
+    commentRev: () => commentRev,
     commentsOf(postId) { return db.prepare('SELECT * FROM comments WHERE post_id = ?').all(postId).map((r) => ({ id: r.id, author: r.author, handle: r.handle, text: r.text, likes: r.likes, replies: r.replies, publishedAt: r.published_at, firstSeen: r.first_seen })); },
     putCommentRun(postId, { found, added, error = null }) { db.prepare('INSERT INTO comment_runs (post_id, at, found, added, error) VALUES (?, ?, ?, ?, ?) ON CONFLICT(post_id) DO UPDATE SET at = excluded.at, found = excluded.found, added = excluded.added, error = excluded.error').run(postId, now(), found, added, error); },
     commentRun(postId) { const r = db.prepare('SELECT * FROM comment_runs WHERE post_id = ?').get(postId); return r ? { at: r.at, found: r.found, added: r.added, error: r.error || null } : null; },
@@ -230,7 +267,7 @@ export function openStore(file, { retentionDays = 30, now = () => Date.now() } =
     },
     removeFollow(id) { this.follows().delete(id); return db.prepare('DELETE FROM follows WHERE id = ?').run(id).changes > 0; },
     // The whole post, full text included (for an opened post, exclusions and deletions).
-    getMention(id) { const r = q.get.get(id); if (!r) return null; const m = JSON.parse(r.data); return { ...m, text: r.body ?? m.text }; },
+    getMention(id) { const r = q.get.get(id); if (!r) return null; const m = withSentiment(JSON.parse(r.data)); return { ...m, text: r.body ?? m.text }; },
     fullText(id) { return q.body.get(id)?.body ?? null; },
     // Compact records (text cut to a preview) from `ts` on, newest first, from memory: no database read.
     mentionsSince(ts) { const mm = memLoad(); return mm.items.slice(0, firstOlder(mm.ts, ts)); },
@@ -257,8 +294,8 @@ export function openStore(file, { retentionDays = 30, now = () => Date.now() } =
     pruneMentions(beforeTs) {
       const n = db.prepare('DELETE FROM mentions WHERE ts < ?').run(beforeTs).changes;
       if (n) {
-        for (const [t, c] of [['post_links', 'id'], ['post_stats', 'post_id'], ['live_metrics', 'id'], ['comments', 'post_id'], ['comment_runs', 'post_id'], ['follows', 'id']]) db.exec(`DELETE FROM ${t} WHERE ${c} NOT IN (SELECT id FROM mentions)`);
-        followMem = null; liveMem = null;
+        for (const [t, c] of [['post_links', 'id'], ['post_stats', 'post_id'], ['live_metrics', 'id'], ['comments', 'post_id'], ['comment_runs', 'post_id'], ['follows', 'id'], ['post_checks', 'id']]) db.exec(`DELETE FROM ${t} WHERE ${c} NOT IN (SELECT id FROM mentions)`);
+        followMem = null; liveMem = null; readMem.clear(); commentMem = null; commentRev++;
       }
       if (n && mem) { const k = firstOlder(mem.ts, beforeTs); for (const x of mem.items.slice(k)) mem.idx.delete(x.id); mem.items.length = k; mem.ts.length = k; }
       return n;
@@ -352,7 +389,8 @@ export function openStore(file, { retentionDays = 30, now = () => Date.now() } =
     restoreDeleted(ids) {
       const stmt = db.prepare('DELETE FROM deleted WHERE id = ?');
       let n = 0;
-      for (const id of ids) n += stmt.run(id).changes;
+      // Someone says this is not noise: the AI does not mark it again.
+      for (const id of ids) if (stmt.run(id).changes) { n++; this.setRead('noise', id, 'keep', null); }
       return n;
     },
     // Permanent delete: drop the snapshot, keep only a tombstone so the mention stays hidden for the retention window.
@@ -373,21 +411,53 @@ export function openStore(file, { retentionDays = 30, now = () => Date.now() } =
         .map((r) => ({ id: r.id, name: r.name, params: JSON.parse(r.params), rows: r.rows, createdAt: r.created_at }));
     },
 
-    addReport({ title, template, params, body, model }) {
+    addReport({ title, template, params, body, model, assets = {} }) {
       const id = crypto.randomUUID();
+      for (const [key, a] of Object.entries(assets)) db.prepare('INSERT INTO report_assets (report_id, key, type, w, h, body) VALUES (?, ?, ?, ?, ?, ?)').run(id, key, a.type, a.w, a.h, a.body);
       db.prepare('INSERT INTO reports (id, title, template, params, body, model, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)')
         .run(id, title, template, JSON.stringify(params), body, model, now());
       return id;
     },
+    // revisions: how many changes made through the report agent are in the report now (undone ones do not count).
     listReports(limit = 50) {
-      return db.prepare('SELECT id, title, template, params, model, created_at FROM reports ORDER BY created_at DESC LIMIT ?').all(limit)
-        .map((r) => ({ id: r.id, title: r.title, template: r.template, params: JSON.parse(r.params), model: r.model, createdAt: r.created_at }));
+      return db.prepare(`SELECT id, title, template, params, model, created_at, (SELECT COUNT(*) FROM report_revisions v WHERE v.report_id = r.id AND v.before IS NOT NULL AND v.undone = 0) AS revisions,
+        (SELECT MAX(at) FROM report_revisions v WHERE v.report_id = r.id AND v.before IS NOT NULL AND v.undone = 0) AS revised_at,
+        (SELECT user FROM report_revisions v WHERE v.report_id = r.id AND v.before IS NOT NULL AND v.undone = 0 ORDER BY id DESC LIMIT 1) AS revised_by FROM reports r ORDER BY created_at DESC LIMIT ?`).all(limit)
+        .map((r) => ({ id: r.id, title: r.title, template: r.template, params: JSON.parse(r.params), model: r.model, createdAt: r.created_at, revisions: r.revisions, revisedAt: r.revised_at, revisedBy: r.revised_by }));
     },
     getReport(id) {
       const r = db.prepare('SELECT * FROM reports WHERE id = ?').get(id);
       return r ? { id: r.id, title: r.title, template: r.template, params: JSON.parse(r.params), body: r.body, model: r.model, createdAt: r.created_at } : null;
     },
-    deleteReport(id) { return db.prepare('DELETE FROM reports WHERE id = ?').run(id).changes > 0; },
+    // ---- report templates: the look read from an uploaded PowerPoint file. Pictures are kept as "tpl:<id>".
+    addTemplate({ name, source, url = null, hash, look, notes, user, assets }) {
+      const id = crypto.randomUUID().slice(0, 8);
+      for (const [key, a] of Object.entries(assets)) db.prepare('INSERT INTO report_assets (report_id, key, type, w, h, body) VALUES (?, ?, ?, ?, ?, ?)').run(`tpl:${id}`, key, a.type, a.w, a.h, a.body);
+      db.prepare('INSERT INTO report_templates (id, name, source, url, hash, look, notes, user, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)').run(id, name, source, url, hash, JSON.stringify(look), JSON.stringify(notes), user, now());
+      return id;
+    },
+    listTemplates() { return db.prepare('SELECT * FROM report_templates ORDER BY created_at').all().map((r) => ({ id: r.id, name: r.name, source: r.source, url: r.url, hash: r.hash, color: r.color, look: JSON.parse(r.look), notes: JSON.parse(r.notes), by: r.user, createdAt: r.created_at })); },
+    updateTemplate(id, { name, color }) { db.prepare('UPDATE report_templates SET name = ?, color = ? WHERE id = ?').run(name, color, id); },
+    setTemplateLook(id, look) { db.prepare('UPDATE report_templates SET look = ? WHERE id = ?').run(JSON.stringify(look), id); },
+    deleteTemplate(id) { db.prepare('DELETE FROM report_assets WHERE report_id = ?').run(`tpl:${id}`); return db.prepare('DELETE FROM report_templates WHERE id = ?').run(id).changes > 0; },
+    // Pictures kept with a report: { key: { type, w, h, body } }.
+    reportAssets(id, bodies = true) { return Object.fromEntries(db.prepare(`SELECT key, type, w, h${bodies ? ', body' : ''} FROM report_assets WHERE report_id = ?`).all(id).map((a) => [a.key, { type: a.type, w: a.w, h: a.h, ...(bodies ? { body: Buffer.from(a.body) } : {}) }])); },
+    reportAsset(id, key) { const a = db.prepare('SELECT type, w, h, body FROM report_assets WHERE report_id = ? AND key = ?').get(id, key); return a ? { ...a, body: Buffer.from(a.body) } : null; },
+    // ---- the report agent: every request, its answer, and what the report was before it (null when nothing changed).
+    reviseReport(id, { user, prompt, reply, changes, refused, before = null, title, body, assets = {}, cost = null }) {
+      for (const [key, a] of Object.entries(assets)) db.prepare('INSERT OR REPLACE INTO report_assets (report_id, key, type, w, h, body) VALUES (?, ?, ?, ?, ?, ?)').run(id, key, a.type, a.w, a.h, a.body);
+      if (before) db.prepare('UPDATE reports SET title = ?, body = ? WHERE id = ?').run(title, body, id);
+      db.prepare('INSERT INTO report_revisions (report_id, at, user, prompt, reply, changes, refused, before, cost_usd) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)').run(id, now(), user, prompt, reply, JSON.stringify(changes), JSON.stringify(refused), before ? JSON.stringify(before) : null, cost);
+    },
+    reportRevisions(id, limit = 40) {
+      return db.prepare('SELECT * FROM report_revisions WHERE report_id = ? ORDER BY id DESC LIMIT ?').all(id, limit).reverse()
+        .map((r) => ({ id: r.id, at: r.at, user: r.user, prompt: r.prompt, reply: r.reply, changes: JSON.parse(r.changes), refused: JSON.parse(r.refused), changed: r.before !== null, undone: r.undone === 1, costUsd: r.cost_usd }));
+    },
+    revision(id, rid) { const r = db.prepare('SELECT * FROM report_revisions WHERE report_id = ? AND id = ?').get(id, rid); return r ? { id: r.id, prompt: r.prompt, changes: JSON.parse(r.changes), before: r.before ? JSON.parse(r.before) : null, wording: r.standing ? JSON.parse(r.standing) : null } : null; },
+    setRevisionWording(rid, w) { db.prepare('UPDATE report_revisions SET standing = ? WHERE id = ?').run(JSON.stringify(w), rid); },
+    lastRevision(id) { const r = db.prepare('SELECT id, before FROM report_revisions WHERE report_id = ? AND before IS NOT NULL AND undone = 0 ORDER BY id DESC LIMIT 1').get(id); return r ? { id: r.id, before: JSON.parse(r.before) } : null; },
+    undoRevision(id, revision, { title, body }) { db.prepare('UPDATE reports SET title = ?, body = ? WHERE id = ?').run(title, body, id); db.prepare('UPDATE report_revisions SET undone = 1 WHERE id = ? AND report_id = ?').run(revision, id); },
+    deleteReport(id) { db.prepare('DELETE FROM report_assets WHERE report_id = ?').run(id); db.prepare('DELETE FROM report_revisions WHERE report_id = ?').run(id); return db.prepare('DELETE FROM reports WHERE id = ?').run(id).changes > 0; },
     // ---- API keys for the public API and the AI connector. Only a SHA-256 of the key is stored; the key itself
     // is shown once, when it is created.
     createApiKey({ name, campaignIds = null }) {
@@ -427,6 +497,20 @@ export function openStore(file, { retentionDays = 30, now = () => Date.now() } =
     },
     deliveries(limit = 30) {
       return db.prepare('SELECT * FROM webhook_deliveries ORDER BY id DESC LIMIT ?').all(limit).map((r) => ({ webhookId: r.webhook_id, event: r.event, at: new Date(r.at).toISOString(), status: r.status, ms: r.ms, attempt: r.attempt, error: r.error }));
+    },
+    // ---- post checks: what was found, and with which version of the prompts
+    reads,
+    setRead(job, id, ver, v) {
+      const all = reads(job);
+      db.prepare('INSERT INTO post_checks (job, id, ver, v, at) VALUES (?, ?, ?, ?, ?) ON CONFLICT(job, id) DO UPDATE SET ver = excluded.ver, v = excluded.v, at = excluded.at').run(job, id, ver, v === null ? null : JSON.stringify(v), now());
+      all.set(id, { ver, v });
+      if (job === 'sentiment' && mem) { const m = mem.idx.get(id); if (m) swap(m, withSentiment(m)); }
+    },
+    // Use the sentiment of one version of the user's prompt; null goes back to the sentiment DXT360 sent.
+    useSentiment(ver) {
+      if (ver === sentVer) return;
+      sentVer = ver;
+      if (mem) for (let i = 0; i < mem.items.length; i++) { const m = withSentiment(mem.items[i]); mem.items[i] = m; mem.idx.set(m.id, m); }
     },
     // ---- AI tags per mention: named entities ([[group, name], …]) and objects seen in its image (["car", …]).
     // Kept in memory after first use (small), so aggregating a period needs no database read.

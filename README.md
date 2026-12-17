@@ -125,7 +125,7 @@ What the live API does (probed 26 Nov 2026), and why the sync works this way:
   gauge counts down from an allowance (`AI_BUDGET_USD`, default $10; editable in the gauge). At $0, AI actions return
   402 until the allowance is raised or the count restarted. A cancelled chat answer is still counted, estimated from
   its length and the model's list price, and marked "≈". Cached summaries cost nothing.
-- **Custom dashboards** (`src/server/dashboards.mjs`, `public/views/dashboards.mjs`). Dashboard → New dashboard:
+- **Custom dashboards** (`src/server/dashboards.mjs`, `public/views/dashboards.mjs`). Dashboards → New dashboard:
   *Describe it* builds from one prompt; *Guide me* has the agent ask for the objective and background (at most three
   questions) before building. The AI may only choose from a fixed widget catalog (headline numbers, share of voice,
   sentiment by campaign, trend, channel mix, peak hours, top sources, top posts, topic tracker), and its JSON is
@@ -134,14 +134,14 @@ What the live API does (probed 26 Nov 2026), and why the sync works this way:
 
 ## Comparison view, public API, AI connector and webhooks
 
-- **Comparison view** (Dashboard → Comparison, `src/server/compare.mjs`). Campaigns side by side on Overall, Voice,
+- **Comparison view** (Dashboards → Comparison, `src/server/compare.mjs`). Campaigns side by side on Overall, Voice,
   Engagement, Sentiment and Channel, with this period drawn over the same stretch of the previous period.
 - **Public API** (`src/server/publicapi.mjs`, guide: `docs/API.md`). Ten read-only endpoints under `/api/v1`,
   authenticated with an API key created in Setup (stored hashed, shown once, optionally limited to some campaigns).
   At most 50 messages per call, cursor paging, no call quota.
-- **AI connector** (guide: `docs/AI-CONNECTOR.md`). `POST /api/mcp` speaks the Model Context Protocol with the same
+- **AI connector** (Setup → MCP, guide: `docs/AI-CONNECTOR.md`). `POST /api/mcp` speaks the Model Context Protocol with the same
   key, so an AI tool can list campaigns, summarise, search messages, compare and rank authors. Read-only.
-- **Webhooks** (`src/server/webhooks.mjs`, guide and training notes: `docs/WEBHOOKS.md`). Signed pushes for new
+- **Webhooks** (Setup → Webhooks, `src/server/webhooks.mjs`, guide and training notes: `docs/WEBHOOKS.md`). Signed pushes for new
   mentions, negative mentions and volume spikes; retried twice; https only, private addresses refused.
 
 ## Thai AI model, agent accuracy and plan quota
@@ -153,8 +153,9 @@ What the live API does (probed 26 Nov 2026), and why the sync works this way:
   for every campaign and, when a question names a campaign or a sentiment, the 25 matching posts with the true
   number that match (`questionFocus`), and it is told never to answer "none" from the sample alone.
 - **Plan quota** (Setup → Plan and quota). Messages held and active campaigns count against limits
-  (`QUOTA_MESSAGES` 2,400,000 and `QUOTA_CAMPAIGNS` 50 by default; editable in Setup). A message counts while it is
-  shown: marking it as noise, excluding its account or removing its campaign returns quota at once. Removing a campaign is
+  (`QUOTA_MESSAGES` 2,400,000 and `QUOTA_CAMPAIGNS` 50 by default; editable in Setup). Comments read from
+  the platforms count as messages too, for as long as their post does (replies DXT360 collected are posts already, so
+  they count once); when the quota is full no more are read. A message counts while it is shown: marking it as noise, excluding its account or removing its campaign returns quota at once. Removing a campaign is
   local (DXT360 is not changed): it is hidden everywhere and no longer collected, and restoring it re-reads only
   what was skipped meanwhile. At 100% of the message quota the sync stops collecting until space is freed.
 - **Noise is permanent after 30 days.** A post marked as noise can be restored for 30 days; after that it stays
@@ -162,7 +163,7 @@ What the live API does (probed 26 Nov 2026), and why the sync works this way:
 
 ## AI tagging: named entities and objects in images
 
-- **What it does** (`src/server/tagger.mjs`, Dashboard → Entities). A background pipeline reads each post and
+- **What it does** (`src/server/tagger.mjs`, Dashboards → Entities). A background pipeline reads each post and
   stores the named entities it finds in nine groups (Event, Group, Location, Organization, Person, Product, Work of
   art, Money, Misc), and looks at each post's first picture to list what is visible in it. Both run on
   `TAG_MODEL` (default `google/gemma-4-31b-it`).
@@ -199,7 +200,7 @@ What the live API does (probed 26 Nov 2026), and why the sync works this way:
 - **Cost, measured on live data:** about a quarter of a cent per minute of video for the transcript, plus about
   $0.0002 for the summary. Video lengths are not in the DXT360 data, so the cost of a video is known only after it
   is read. A video longer than about an hour may be cut off or refused.
-- **Video news** (`src/server/videonews.mjs`, Dashboard → Video news). Setup → Video news programmes holds a
+- **Video news** (`src/server/videonews.mjs`, Dashboards → Video news). Video news → programmes (`/setup#video-news`) holds a
   list of up to 60 YouTube news programmes, picked from the channels in the data. Their videos that match the
   campaigns are listed once each with their summary, and a briefing can be written from the summaries (saved and
   reused for the same set of videos). Videos are summarised when asked, or automatically for today's new videos
@@ -208,7 +209,7 @@ What the live API does (probed 26 Nov 2026), and why the sync works this way:
 - **Safety.** Everything said or shown in a video is untrusted: prompts fence it as data, and answers are
   validated before they are stored (campaign mentions must name a monitored campaign, times must exist in the
   transcript, markup is removed). A video that cannot be read is remembered so the automatic queue does not retry it.
-- **Lemon8 source** (`src/server/lemon8.mjs`, Setup → Lemon8 source; off until switched on, `LEMON8_ENABLED=1`).
+- **Lemon8 source** (`src/server/lemon8.mjs`, `/setup#lemon8`; off until switched on, `LEMON8_ENABLED=1`).
   Lemon8 has no public API, so this reads its public hashtag (`/topic/<keyword>`) and keyword
   (`/discover/<keyword>`) pages for each campaign's keywords, then the pages of the posts it has not seen, and
   stores them as channel "Lemon8" with likes, comments, saves, reads and pictures. Sentiment comes from the
@@ -230,6 +231,8 @@ What the live API does (probed 26 Nov 2026), and why the sync works this way:
 - **Time.** Wherever a post is drawn, its publish time reads "27 minutes ago", "19 hours ago", "2 weeks ago" (whole
   units, rounded down). The exact date and time is the tooltip; the detail panel writes both. Chart axes, sync
   notes, log tables and printed or exported reports keep their dates.
+  Dates written in digits are day first (11-12-2026). AI summaries on screen write numbers as 2.345 and 44,8%
+  (`summaryText` in `public/text.mjs`); everywhere else they stay 2,345 and 44.8%.
 - **Language tag.** The code DXT360 sends with each post (`lang_code_s`), shown as ID, EN, TH… with the name as the
   tooltip. It is DXT360's own label and can be wrong. Codes that mean "no language" show no tag. Lemon8 posts carry
   the edition they were read from, so only single-language editions become a tag.
@@ -247,6 +250,7 @@ What the live API does (probed 26 Nov 2026), and why the sync works this way:
 ## My Data actions: noise, engagement, comments, follow
 
 Every action works on one post (three-dot menu, detail panel) or on a selection, in both the list and the gallery.
+An action on a selection asks first: a dialog says what will happen and to how many posts.
 
 - **Mark Noise** replaces Delete: same mechanism (hidden everywhere, quota returned, restorable for 30 days, then
   gone). The API paths and table keep their old names (`/api/deleted`).
@@ -267,6 +271,92 @@ Every action works on one post (three-dot menu, detail panel) or on a selection,
 - **Cost.** DXT360 reads are free. Live lookups have their own spend cap (`COMMENT_BUDGET_USD`, default $2; Setup →
   Live lookup and follows), separate from the AI allowance, counted from estimated prices. Anything that could cost
   is confirmed first with the most it can cost.
+
+## Client reports as branded decks (PDF, PowerPoint, Google Slides)
+
+All seven library reports use this format (`src/server/deck/`, one file per report: campaign, competitive, industry,
+social, mainstream, figures = Spokesperson & Figure, content = Brand & Content Effectiveness).
+
+- **Report Template.** Reports → Report Template: upload PowerPoint files (.pptx, up to 60 MB) or paste a Google Slides link
+  (shared as "Anyone with the link"), up to 20. From each file the app takes the design: backgrounds, repeated artwork,
+  logo, colours, fonts, and where titles stand (`template.mjs` reads, `look.mjs` applies). Its words and its own page
+  layouts are not used; what was left out is named on the card. Text keeps to the part of the page its artwork leaves
+  free and takes a colour that reads on what is really behind it; where no colour reads on the whole page, a sheet goes under it. A file whose pages are pictures is refused. Pick a template
+  in New report, make one the default, or change it in an open report: from the list beside it (no AI credits) or by asking
+  the agent. A report keeps the look it has when its template is renamed or removed. Fonts are named in the PowerPoint
+  file, not packed into it: a computer without them shows another font.
+- **Brand look.** The same page holds name, colour and logo (PNG or JPG) of the brand that owns the account, used by reports
+  without a template of their own. A pale colour is darkened until text in it can be read. The cover picture is chosen
+  from the brand's own recent posts.
+- **Pages.** Every report opens with a cover and the period in short, and ends with what to do next and how the numbers
+  were counted; the pages between answer that report's own questions. A page with nothing to show is left out.
+- **Who does what.** The AI names themes and issues, reads every post of both periods and files it (small groups are
+  read twice), writes the sentences, and checks them. The server counts every figure. A sentence with a number that is
+  not in the facts is replaced by a plain one. If a step fails, no report is saved, but a reading is
+  kept: the next try does not pay for it again, and every report of the same period shows the same figures. The last
+  four readings of each kind are kept side by side (`reading.mjs`), so reports of different periods do not push each other out.
+- **Formats.** *PDF* opens a print page. *PowerPoint* has native charts with their data sheets. *Google Slides* is a
+  .pptx to open from Google Drive: its charts are drawn from shapes, because Slides turns imported charts into pictures.
+  All text is editable in both.
+- **Two ways to start.** New report first asks: *Use a template* (the seven report types below) or *Create with the agent*
+  (`plan.mjs`): say what the report is for, and the agent plans the type, pages, period, title and design. Nothing is
+  written until you have seen the plan and choose Create report; change it by asking again or by hand. The server keeps
+  only what exists: known pages, the three periods, up to four pages of your own. A page limit in the request holds: a plan that is
+  too long goes back once and is then cut. A plan costs a fraction of a credit.
+- **Outline.** Using a template starts with the seven report types. The outline editor switches pages on and off, moves them (arrows
+  or drag) and adds up to four pages of your own, each with a name and a line on what it should show; "Save as my default"
+  keeps the outline for that template. Page names and order live in `src/server/deck/pages.mjs`.
+- **Report agent.** On the left of an open report: ask for a change in plain words and it is made in this report only. It
+  can rewrite, shorten or translate text, add, move, remove, rename and bring back pages, add charts and tables from the
+  report's own figures, and change the template, cover picture and colour (`edit.mjs`). The AI only proposes; the server tries each
+  change on a copy, refuses one that does not fit the page or brings a number that is neither in the facts nor in your
+  request, and gives the AI one chance to correct it. New lines are then read once more against the facts. Figures you
+  dictate go in and are named as yours. Chart labels and the page about the numbers stay in English. Every request is
+  kept with its author and can be undone, newest first. A change takes 3 to 5 seconds and about half a credit; a full
+  translation about 30 seconds and one to two credits. The credits used are shown with each request.
+  `REPORT_EDIT_MODEL` sets the model.
+- **Permanent changes.** "Make this change in every new report", under a change the agent made, keeps the request as a
+  standing change (up to ten). The AI first words it so it fits reports about other weeks (a fraction of a credit);
+  check or edit that before saving.
+  Every new report of any type, My Data reports included, gets the list after it is written, one change at a time and
+  under the same checks. The report names what was made, what had nothing to change and what failed. Stop a change from
+  the same place or from New report, Settings. Saved reports are not touched.
+- **Reports table.** Cover thumbnail, the signed-in username that generated the report, and how many times it was revised,
+  with the username and time of the last revision. Questions and undone changes are not counted. The app has one shared
+  account (`LOGIN_USER`), so reports made before the author was kept show that account.
+- **Periods** are full days up to yesterday, compared with the same number of days before.
+- **Cost.** Roughly $0.70–0.90 and four to six minutes for a week with 7,700 posts, most of it reading. It counts
+  towards the AI allowance, not the tagging cap.
+- **QC:** `node scripts/qc-report.mjs [id|type|all]` recounts saved decks from the database and checks every number in the
+  words; `scripts/qc-report-kinds.mjs` holds the separate recount of each report type. `DATA_DIR` and `--base` point it
+  at another copy of the app.
+  It cannot tell whether a post was filed under the right theme: read a sample before sending a report out.
+
+## AI credits
+
+The pages show AI use in credits, not money: **1 credit = $0.01** (`public/credits.mjs`, one constant used by pages and
+server). Costs, limits and the API stay in dollars underneath, so changing the rate changes only what is shown.
+
+## AI Noise, AI sentiment and own tags
+
+`src/server/checks.mjs` reads posts in the background against prompts the user can write (Setup → AI Noise, AI sentiment
+analysis, AI tagging). Newest posts first, ten per request, on the tagging model; each stops at its own credit limit
+(100 credits by default; own tags share the limit of AI tagging). Text of posts is fenced as data, and only known answers
+are accepted.
+
+- **AI Noise** is off until switched on. Four standard rules (non SEA languages, prohibited themes, e-commerce sellers, job
+  vacancies) can be switched off or reworded, and own rules added. A match goes to the Noise page with its rule and can be
+  restored one by one or per rule; a restored post is never marked by AI again. The standard language rule also needs
+  DXT360's own language label to agree. Chinese is outside the allowed languages, so Chinese posts from Malaysia or
+  Singapore are marked too.
+- **AI sentiment** uses the sentiment DXT360 sends by default. One saved prompt can be made active: its labels then replace
+  the default everywhere (pages, dashboards, reports, exports). Posts not read yet keep the default; the original is kept
+  and comes back with Default.
+- **Own tags** show on posts and as a filter in My Data.
+- **Try** reads 20 recent posts with prompts that may not be saved yet and changes nothing. Changing a prompt reads the
+  posts of the window again.
+- **Setup has eight boxes**, with Webhooks and MCP at the end. Report Template opens from Reports, programmes from Video news, live lookup from My Data.
+  `/setup#api`, `#lemon8` and `#data` still work by address but have no box.
 
 ## Sign-in
 
@@ -365,5 +455,7 @@ node scripts/qc-live.mjs     # figures shared between pages, exports, dashboards
 node scripts/qc-tags.mjs     # entity and image tags: counts recounted, names found in their posts
 node scripts/qc-video.mjs    # video transcripts and summaries, the Video news page, costs, Lemon8 posts
 node scripts/qc-posts.mjs    # engagement updates, replies under posts, follows: checked against the database (re-reads a sample from DXT360)
+node scripts/qc-report.mjs   # a saved deck report: every figure recounted, numbers in the text, same words in all three formats
+node scripts/qc-templates.mjs <folder> # every .pptx in a folder as a report template: text that reads, nothing across artwork or off the page
 node scripts/qc-features.mjs # dashboard templates against My Data, language tags, saved translations, AI answer lengths, access
 ```

@@ -1,12 +1,12 @@
 // Translation of one post, in the post detail panel: pick a language, translate on request, show the saved result.
-import { html, useApp, api, qs, fmtUsd, useState, useEffect, useMemo, useRef } from '../lib.mjs';
+import { html, useApp, api, qs, fmtCredits, useState, useEffect, useMemo, useRef } from '../lib.mjs';
 import { toParagraphs, langInfo } from '../text.mjs';
 
 // Interface languages a post can be translated into, with the code a post's language tag shows for each.
 const TARGETS = [['EN', 'English', 'EN'], ['ID', 'Bahasa Indonesia', 'ID'], ['MY', 'Bahasa Melayu', 'MS'], ['TH', 'Thai', 'TH']];
 const LABEL = 'font-size: 11px; font-weight: 700; letter-spacing: .06em; text-transform: uppercase; color: var(--label)';
 const LINK = 'padding: 0; border: 0; background: none; color: var(--accent-text); font-size: 11px; font-weight: 700';
-const cents = (n) => (n < 0.005 ? 'under 1 cent' : fmtUsd(n));
+const cents = (n) => (n < 0.01 ? 'under 1 credit' : fmtCredits(n));
 
 export function Translation({ m }) {
   const { lang } = useApp();

@@ -41,6 +41,8 @@ export function loadConfig(env = process.env) {
     allowedModels: [...new Set([model, ...MODELS.map((m) => m.id)])],
     // Short, structured AI tasks (peak paragraphs, the dashboard builder) use a cheaper, faster model.
     fastModel: env.OPENROUTER_FAST_MODEL || s.fastModel || 'anthropic/claude-haiku-5.5',
+    // Changes to a report asked for in plain words: short, structured answers, so the faster model does them.
+    editModel: env.REPORT_EDIT_MODEL || s.editModel || env.OPENROUTER_FAST_MODEL || s.fastModel || 'anthropic/claude-haiku-5.5',
     // Summaries and agent Q&A can use a different model per interface language. Thai runs on Gemma 4 31B
     // (tested for Thai quality; about a twelfth of the main model's cost). Format: "TH=model,ID=model".
     langModels: Object.fromEntries((env.OPENROUTER_LANG_MODELS ?? s.langModels ?? 'TH=google/gemma-4-31b-it').split(',').map((x) => x.trim().split('=')).filter((x) => x.length === 2 && /^[A-Z]{2}$/.test(x[0]) && /^[\w.-]+\/[\w.:-]+$/.test(x[1]))),

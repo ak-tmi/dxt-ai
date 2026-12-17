@@ -1,10 +1,11 @@
 // AI usage tracker: every AI generation the user starts (summaries, agent answers, reports) is logged with its
 // tokens and the cost OpenRouter charged. Spend is counted down from a USD allowance; at zero, AI actions stop.
 import { HttpError } from './http.mjs';
+import { fmtCredits } from '../../public/credits.mjs';
 
 export const ACTION_LABELS = {
   summary: 'Home AI summary', influencers: 'Key Influencers read-out', chat: 'Agent answer',
-  report: 'Report', 'mydata-report': 'My Data summary report', dashboard: 'Dashboard builder', peak: 'Peak summary',
+  report: 'Report', 'report-edit': 'Report change', 'mydata-report': 'My Data summary report', dashboard: 'Dashboard builder', peak: 'Peak summary',
   video: 'Video audio analysis', 'video-digest': 'Video news digest', translate: 'Post translation',
 };
 const CHARS_PER_TOKEN = 4;
@@ -26,12 +27,13 @@ export function createUsage({ store, ai, config, log }) {
         estimated = true;
       }
       store.addUsage({ action, label, model, promptTokens: p, completionTokens: c, costUsd: cost, estimated });
-    } catch (e) { log?.warn?.('could not record AI usage', e.message); }
+      return cost;
+    } catch (e) { log?.warn?.('could not record AI usage', e.message); return 0; }
   }
 
   function guard() {
     const b = budget(), s = spent();
-    if (s >= b) throw new HttpError(402, `The AI allowance of $${b.toFixed(2)} is used up ($${s.toFixed(2)} spent). Raise it from the usage gauge in the header.`);
+    if (s >= b) throw new HttpError(402, `Your ${fmtCredits(b)} of AI are used up. Raise the allowance from the credits gauge in the header.`);
   }
 
   function summary() {

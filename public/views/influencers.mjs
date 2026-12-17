@@ -1,5 +1,5 @@
 // Key Influencers, ported from the canvas board (KeyInfluencers.dc.html), counted from the loaded mentions.
-import { html, useApp, useData, qs, api, fmtN, fmtCompact, useState, useEffect, CHANNELS, CHANNEL_COLOR, initials, pref, safeUrl, SENT_TONE } from '../lib.mjs';
+import { html, useApp, useData, qs, api, fmtN, fmtCompact, useState, useEffect, CHANNELS, CHANNEL_COLOR, initials, pref, safeUrl, SENT_TONE, summaryText } from '../lib.mjs';
 import { Loading, ErrorBox, Empty, DataNote, Avatar, CampTag, PostTime, LangTag } from '../components.mjs';
 import { FilterBar, DashTabs } from '../header.mjs';
 
@@ -65,8 +65,8 @@ function ReadOut({ campaignIds, range, ready, total }) {
       : !ready ? html`<p style="margin: 0; font-size: 15px; color: var(--muted)">Written once the mentions for this period have loaded.</p>`
       : s.loading ? html`<${Loading} label="Reading the authors…" />`
       : s.error ? html`<${ErrorBox} error=${s.error} onRetry=${() => run()} />`
-      : s.data ? html`${s.data.headline ? html`<h2 style="margin: 0; font-family: var(--font-d); font-weight: 800; font-size: 22px; letter-spacing: -0.025em; line-height: 1.3">${s.data.headline}</h2>` : null}
-          <p style="margin: 0; font-size: 15px; line-height: 1.65">${s.data.text}</p>` : null}
+      : s.data ? html`${s.data.headline ? html`<h2 style="margin: 0; font-family: var(--font-d); font-weight: 800; font-size: 22px; letter-spacing: -0.025em; line-height: 1.3">${summaryText(s.data.headline)}</h2>` : null}
+          <p style="margin: 0; font-size: 15px; line-height: 1.65">${summaryText(s.data.text)}</p>` : null}
   </section>`;
 }
 

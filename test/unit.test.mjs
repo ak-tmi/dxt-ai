@@ -1,4 +1,5 @@
 import { test } from 'node:test';
+import { dmy, summaryText } from '../public/text.mjs';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -816,6 +817,19 @@ test('sessions: a signed cookie is accepted until it expires, and never if alter
   assert.equal(createSessions({ store, config: { ...cfg, loginEnabled: false } }).verify(''), 'demo');
 });
 
+test('AI client: with little credit left, a call goes once more with the length the account still covers', async () => {
+  const run = async (afford, maxTokens) => {
+    const asked = [], ai = createOpenRouter({ baseUrl: 'http://ai.test', apiKey: 'k', fetchImpl: async (u, o) => { const b = JSON.parse(o.body); asked.push(b.max_tokens); return b.max_tokens > afford ? new Response(JSON.stringify({ error: { message: `This request requires more credits. You requested up to ${b.max_tokens} tokens, but can only afford ${afford}.` } }), { status: 402 }) : new Response(JSON.stringify({ choices: [{ message: { content: 'ok' }, finish_reason: 'stop' }] }), { status: 200 }); } });
+    const out = await ai.complete({ model: 'm', messages: [], maxTokens }).catch((e) => e); return { asked, out };
+  };
+  const most = await run(15000, 20000); assert.deepEqual(most.asked, [20000, 14550]); assert.equal(most.out.text, 'ok');
+  // The other wording gives no figure: tried with less, twice at most.
+  const steps = async (afford) => { const asked = [], ai = createOpenRouter({ baseUrl: 'http://ai.test', apiKey: 'k', fetchImpl: async (u, o) => { const b = JSON.parse(o.body); asked.push(b.max_tokens); return b.max_tokens > afford ? new Response(JSON.stringify({ error: { message: "This request's maximum cost exceeds your available credits. Add credits, or lower max_tokens or prompt size." } }), { status: 402 }) : new Response(JSON.stringify({ choices: [{ message: { content: 'ok' }, finish_reason: 'stop' }] }), { status: 200 }); } }); await ai.complete({ model: 'm', messages: [], maxTokens: 20000 }).catch(() => {}); return asked; };
+  assert.deepEqual(await steps(13000), [20000, 16000, 12000]); assert.deepEqual(await steps(100), [20000, 16000, 12000]);
+  // Far too little: not tried, because the reply would be paid for and then cut short.
+  const little = await run(4000, 20000); assert.deepEqual(little.asked, [20000]); assert.match(little.out.message, /out of credit/); assert.equal(little.out.upstream, 402);
+});
+
 test('AI client: quick answers turn reasoning off, step down for a model that refuses, and remember the answer', async () => {
   const sent = [];
   const reply = (status, body) => ({ ok: status < 400, status, json: async () => body });
@@ -965,4 +979,17 @@ test('background work: at most N starts a minute, waits while hidden or paused, 
   const u = runThrottled([1, 2], { width: 3, throttle: t2, ...env, job: async (x) => { late.push(x); } });
   u.wake(); await tick(); await tick(); assert.deepEqual(late, [1]); assert.equal(timers.length, 1);
   u.stop(); assert.equal(timers.length, 0); await advance(120_000); assert.deepEqual(late, [1]);
+});
+
+test('dates in a text are shown day first; links, file names and time stamps stay as they are', () => {
+  assert.equal(dmy('Peak of 5,057 on 2026-12-11.'), 'Peak of 5,057 on 11-12-2026.'); assert.equal(dmy('2026-12-11 14:00, (2026-01-02) to 2026-01-31'), '11-12-2026 14:00, (02-01-2026) to 31-01-2026');
+  for (const x of ['https://a.com/news/2026-12-15/tesla', 'https://a.com/?d=2026-12-15', 'shot-2026-12-15.png', '2026-12-15.png', '2026-12-11T09:00Z', '2026-13-01', '12026-12-11', '11-12-2026']) assert.equal(dmy(x), x);
+  assert.equal(dmy(null), '');
+});
+
+test('an AI summary shows numbers as 2.345 and 44,8%, and leaves years, quotes, links and product names', () => {
+  for (const [a, b] of [['Of 26933 mentions from 13995 authors, PINTAR (9789) led.', 'Of 26.933 mentions from 13.995 authors, PINTAR (9.789) led.'], ['26,933 mentions, 1,234,567 reach, 1,234.5 average', '26.933 mentions, 1.234.567 reach, 1.234,5 average'],
+    ['44.8% positive, 12.8k and 390.3M, net +31.7.', '44,8% positive, 12,8k and 390,3M, net +31,7.'], ['What drove the 5057 mentions on 2026-12-11?', 'What drove the 5.057 mentions on 11-12-2026?'], ['the 5277-mention peak', 'the 5.277-mention peak'], ['4,715, 2,875 and 473.', '4.715, 2.875 and 473.'],
+    ['RM238,800', 'RM238.800'], ['Rp 2.5 billion, from 1.139M', 'Rp 2,5 billion, from 1,139M'], ['BYD had 4715 of 2045 mentions', 'BYD had 4.715 of 2.045 mentions'], ['BYD drew 2045 mentions', 'BYD drew 2.045 mentions']]) { assert.equal(summaryText(a), b); assert.equal(summaryText(b), b, 'the same when shown twice'); }
+  for (const x of ['In 2026 and 2025', 'FSD 14.2 and v2.0', 'at 9.30 pm', '“1,063.7 km on 2026”', 'https://a.com/12345/x?y=1,234', 'BYD Sealion 8', '+6281234', 'In 2026 posts', 'the December 2026 mentions']) assert.equal(summaryText(x), x);
 });

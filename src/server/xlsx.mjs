@@ -19,12 +19,12 @@ function cell(v, r, c, style) {
   return `<c r="${ref}" t="inlineStr"${s}><is><t xml:space="preserve">${esc(String(v).slice(0, 32000))}</t></is></c>`;
 }
 
-// Store files in a zip (deflate), as the xlsx container requires.
-function zip(files) {
+// Store files (text or Buffer) in a zip (deflate), as the xlsx and pptx containers require.
+export function zip(files) {
   const local = [], central = [];
   let offset = 0;
   for (const [name, text] of files) {
-    const data = Buffer.from(text, 'utf8');
+    const data = Buffer.isBuffer(text) ? text : Buffer.from(text, 'utf8');
     const comp = zlib.deflateRawSync(data);
     const crc = zlib.crc32(data);
     const nameBuf = Buffer.from(name, 'utf8');
