@@ -48,7 +48,16 @@ function langName(code) {
   try { const n = new Intl.DisplayNames(['en'], { type: 'language' }).of(code); return n && n.toLowerCase() !== code ? n : null; } catch { return null; }
 }
 
+// Tags that fence the post in the prompt are taken out of the post itself, repeatedly: a tag split around another
+// ("</te</text>xt>") would otherwise be put together by removing the inner one.
+export function unfence(s) {
+  let out = String(s || ''), prev;
+  do { prev = out; out = out.replace(/<\s*\/?\s*(?:title|text|post|from)\s*>/gi, ''); } while (out !== prev);
+  return out;
+}
+
 export function createTranslator({ store, ai, config }) {
+  const inflight = new Map(); // one translation of a post into a language at a time: a second request waits for the first
   const shape = (lang, body, at) => ({
     to: lang, toName: TARGETS[lang].name, from: body.from || null, fromName: langName(body.from), same: body.from === TARGETS[lang].code,
     title: body.title || '', text: body.text || '', partial: Boolean(body.partial), costUsd: Number(body.costUsd) || 0, at: new Date(at).toISOString(),
@@ -59,10 +68,15 @@ export function createTranslator({ store, ai, config }) {
     const hit = store.getSummary(keyOf(m, lang, src));
     return hit ? shape(lang, hit.body, hit.createdAt) : null;
   }
-  async function translate(m, { lang, onCost } = {}) {
-    const target = TARGETS[lang];
+  async function translate(m, opts = {}) {
     const src = sourceOf(m);
     if (!src.title && !src.text) { const e = new Error('This post has no text to translate.'); e.status = 422; throw e; }
+    const key = keyOf(m, opts.lang, src);
+    if (!inflight.has(key)) inflight.set(key, run(m, src, key, opts).finally(() => inflight.delete(key)));
+    return inflight.get(key);
+  }
+  async function run(m, src, key, { lang, onCost } = {}) {
+    const target = TARGETS[lang];
     const r = await ai.complete({
       model: config.translateModel, timeoutMs: 120_000,
       // A translation is about as long as the post; scripts such as Thai take more tokens per character.
@@ -78,17 +92,17 @@ Answer in exactly this form and nothing else:
 <from>two-letter ISO 639-1 code of the language the post is written in</from>
 <title>the translated title, or empty when the post has no title</title>
 <text>the translated text</text>` },
-        { role: 'user', content: `<post>\n<title>${src.title.replace(/<\/?(?:title|text|post|from)>/gi, '')}</title>\n<text>\n${src.text.replace(/<\/?(?:title|text|post|from)>/gi, '')}\n</text>\n</post>` },
+        { role: 'user', content: `<post>\n<title>${unfence(src.title)}</title>\n<text>\n${unfence(src.text)}\n</text>\n</post>` },
       ],
     });
-    const out = parseTranslation(String(r.text || '').replace(/\n\n\(The reply was cut short at the length limit\.\)$/, ''));
-    if (!out) { const e = new Error('The translation came back in a form that could not be read. Try again.'); e.status = 502; throw e; }
+    // The call is paid for whatever came back, so it is counted before the reply is read.
     let costUsd = Number(r.usage?.cost);
     if (!Number.isFinite(costUsd)) { const p = await ai.pricing(r.model); costUsd = p ? (Number(r.usage?.prompt_tokens) || 0) * p.prompt + (Number(r.usage?.completion_tokens) || 0) * p.completion : 0; }
     await onCost?.({ model: r.model, usage: r.usage });
+    const out = parseTranslation(String(r.text || '').replace(/\n\n\(The reply was cut short at the length limit\.\)$/, ''));
+    if (!out) { const e = new Error('The translation came back in a form that could not be read. Try again.'); e.status = 502; throw e; }
     // "Partial" when the post was longer than what is sent, or the reply stopped before its end.
     const body = { from: out.from, title: src.title ? out.title : '', text: out.text, partial: src.cut || Boolean(r.cut) || out.open, costUsd, model: r.model };
-    const key = keyOf(m, lang, src);
     store.putSummary(key, 'translation', { id: m.id, lang }, body);
     return shape(lang, body, store.getSummary(key)?.createdAt || Date.now());
   }

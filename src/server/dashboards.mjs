@@ -291,6 +291,8 @@ export function detectEvents(series, keys, unit, tz) {
   return [...pick('peak', 3), ...pick('dip', 2)].map((e) => ({
     series: series.key, label: series.label, kind: e.kind, index: e.index, key: keys[e.index], value: v[e.index],
     mean: Math.round(mean * 10) / 10, deltaPct: Math.round(((v[e.index] - mean) / mean) * 100),
+    // Still filling up: its numbers will move, so its AI paragraph is written on hover, not ahead of time.
+    ...(filling.has(keys[e.index]) ? { filling: true } : {}),
   }));
 }
 

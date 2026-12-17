@@ -3,6 +3,7 @@
 import { html, useApp, useData, api, qs, fmtN, fmtCompact, pct, useState, useEffect, useRef, useOutside, CHANNELS, CHANNEL_COLOR, SENT_TONE, safeUrl, useNarrow } from '../lib.mjs';
 import { Loading, ErrorBox, Avatar, CampTag, DataNote, PostTime, LangTag } from '../components.mjs';
 import { DashTabs } from '../header.mjs';
+import { createThrottle, runThrottled } from '../pool.mjs';
 
 const H1 = 'margin: 0; font-family: var(--font-d); font-weight: 800; font-size: 36px; letter-spacing: -0.025em; line-height: 1.15';
 const CARD = 'border-radius: 20px; padding: 18px; min-width: 0; display: flex; flex-direction: column; gap: 12px';
@@ -87,24 +88,23 @@ function usePointSummary(req) {
 // hover as before. It waits while the tab is hidden, pauses a minute when the service is rate limiting, and
 // stops for the page when the AI allowance is used up or the AI key is missing.
 export const PREWRITE = { width: 3, perChart: 6, perMinute: 10, delayMs: 1500 };
-const preTimes = [];
-let preStopUntil = 0;
-const preRoom = () => { const now = Date.now(); while (preTimes.length && now - preTimes[0] > 60_000) preTimes.shift(); return now >= preStopUntil && preTimes.length < PREWRITE.perMinute; };
+const preThrottle = createThrottle({ perMinute: PREWRITE.perMinute }); // one limit for every chart on the page
 export function usePrewritePoints(reqs, on) {
   const sig = on && reqs.length ? reqs.map((r) => JSON.stringify(r)).join('\n') : '';
   useEffect(() => {
     if (!sig) return undefined;
-    let live = true;
-    const queue = reqs.slice(0, PREWRITE.perChart).filter((r) => !POINT_CACHE.has(JSON.stringify(r)));
-    const worker = async () => {
-      while (live && queue.length && document.visibilityState === 'visible' && preRoom()) {
-        const req = queue.shift();
-        preTimes.push(Date.now());
-        try { await fetchPoint(req); } catch (e) { if (e.status === 429) preStopUntil = Date.now() + 60_000; else if (e.status === 402 || e.status === 503) preStopUntil = Infinity; }
-      }
-    };
-    const t = setTimeout(() => { for (let i = 0; i < PREWRITE.width; i++) worker(); }, PREWRITE.delayMs);
-    return () => { live = false; clearTimeout(t); };
+    const q = runThrottled(reqs.slice(0, PREWRITE.perChart).filter((r) => !POINT_CACHE.has(JSON.stringify(r))), {
+      width: PREWRITE.width, throttle: preThrottle, visible: () => document.visibilityState === 'visible',
+      // "Slow down": pause a minute and try this point once more. Allowance used up or AI unavailable: stop for this page.
+      job: async (req) => {
+        try { await fetchPoint(req); } catch (e) { if (e.status === 429) { preThrottle.pause(60_000); return 'retry'; } if (e.status === 402 || e.status === 503) preThrottle.pause(Infinity); }
+        return null;
+      },
+    });
+    const t = setTimeout(q.wake, PREWRITE.delayMs);
+    const onShow = () => { if (document.visibilityState === 'visible') q.wake(); };
+    document.addEventListener('visibilitychange', onShow);
+    return () => { clearTimeout(t); document.removeEventListener('visibilitychange', onShow); q.stop(); };
   }, [sig]);
 }
 const joinNames = (xs) => (xs.length <= 1 ? xs.join('') : `${xs.slice(0, -1).join(', ')} and ${xs[xs.length - 1]}`);
@@ -169,7 +169,7 @@ function Trend({ d, full, range, params, ready }) {
   const { tz, lang, campaignIds, status } = useApp();
   const [hover, setHover] = useState(null);
   const reqOf = (e) => ({ range, campaigns: campaignIds, lang, key: e.key, kind: e.kind, params, series: e.series });
-  usePrewritePoints((d.events || []).map(reqOf), Boolean(ready && status?.openrouter?.configured && status.openrouter.prewrite !== false));
+  usePrewritePoints((d.events || []).filter((e) => !e.filling).map(reqOf), Boolean(ready && status?.openrouter?.configured && status.openrouter.prewrite !== false));
   // Click a marked point to open its posts; on a touch screen the first tap shows the summary box.
   const openPosts = useOpenPosts(range, params);
   const touch = useRef(false);
@@ -400,6 +400,7 @@ export function DashboardNew() {
   const [answer, setAnswer] = useState('');
   const [busy, setBusy] = useState(false);
   const [spec, setSpec] = useState(null);
+  const [fromTemplate, setFromTemplate] = useState(false); // a template is free to reopen; a built dashboard is not
   const [range, setRange] = useState('7d');
   const [saving, setSaving] = useState(false);
   const aiOn = status?.openrouter?.configured;
@@ -409,7 +410,7 @@ export function DashboardNew() {
     try {
       const r = await api('/api/ai/dashboard', { method: 'POST', body: { mode: m, messages: messages.map(({ role, content }) => ({ role, content })), lang } });
       if (r.type === 'question') setChat([...messages, { role: 'assistant', content: r.question, suggestions: r.suggestions }]);
-      else { setSpec(r.spec); setRange(r.spec.range); if (m === 'interview') setChat([...messages, { role: 'assistant', content: `Built “${r.spec.title}” with ${r.spec.widgets.length} widgets. Adjust it on the right, then save.` }]); }
+      else { setSpec(r.spec); setRange(r.spec.range); setFromTemplate(false); if (m === 'interview') setChat([...messages, { role: 'assistant', content: `Built “${r.spec.title}” with ${r.spec.widgets.length} widgets. Adjust it on the right, then save.` }]); }
     } catch (e) { notify({ msg: e.message }); } finally { setBusy(false); }
   };
   const sendAnswer = (text) => { const t = text.trim(); if (!t || busy) return; const next = [...chat, { role: 'user', content: t }]; setChat(next); setAnswer(''); build(next, 'interview'); };
@@ -458,9 +459,9 @@ export function DashboardNew() {
         <div style="font-family: var(--font-d); font-weight: 700; font-size: 20px">Building your dashboard…</div>
         <p style="margin: 0; max-width: 460px; font-size: 13px; line-height: 1.5; color: var(--muted)">Picking widgets for your objective and filling them with your data.</p>
         <span class="spinner" style="width: 22px; height: 22px"></span>
-      </div>` : !spec ? html`<${Templates} onPick=${({ id, ...s }) => { setSpec(s); setRange(s.range); }} />` : html`
+      </div>` : !spec ? html`<${Templates} onPick=${({ id, ...s }) => { setSpec(s); setRange(s.range); setFromTemplate(true); }} />` : html`
         <div class="glass" style="border-radius: 22px; padding: 18px; display: flex; flex-direction: column; gap: 10px">
-          <button type="button" class="link-btn" style="align-self: flex-start" onClick=${() => setSpec(null)}>← All templates</button>
+          <button type="button" class="link-btn" style="align-self: flex-start" onClick=${() => { if (fromTemplate || confirm('Leave this dashboard? It has not been saved, and building it again uses AI.')) setSpec(null); }}>← All templates</button>
           <label style="display: flex; flex-direction: column; gap: 4px; font-size: 12px; color: var(--muted)">Dashboard name
             <input type="text" value=${spec.title} maxlength="80" onInput=${(e) => setSpec({ ...spec, title: e.currentTarget.value })} style="height: 40px; padding: 0 12px; border-radius: 12px; border: 1px solid var(--border); background: var(--surface2); color: var(--text); font-family: var(--font-d); font-size: 18px; font-weight: 700" /></label>
           ${spec.objective ? html`<p style="margin: 0; font-size: 13px; line-height: 1.5"><b>Objective.</b> ${spec.objective}</p>` : null}

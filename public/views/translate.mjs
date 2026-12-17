@@ -1,5 +1,5 @@
 // Translation of one post, in the post detail panel: pick a language, translate on request, show the saved result.
-import { html, useApp, api, qs, fmtUsd, useState, useEffect, useMemo } from '../lib.mjs';
+import { html, useApp, api, qs, fmtUsd, useState, useEffect, useMemo, useRef } from '../lib.mjs';
 import { toParagraphs, langInfo } from '../text.mjs';
 
 // Interface languages a post can be translated into, with the code a post's language tag shows for each.
@@ -28,9 +28,13 @@ export function Translation({ m }) {
   if (!m.title && !m.text) return null;
   const target = TARGETS.find((x) => x[0] === to);
   const already = !d && langInfo(m.lang, m.channelId)?.code === target[2];
+  // The panel is reused from post to post: a reply that arrives after another post or language was opened is dropped.
+  const shown = useRef('');
+  shown.current = `${m.id}:${to}`;
   const run = async (refresh) => {
+    const asked = shown.current, mine = () => shown.current === asked;
     setBusy(true); setErr(null);
-    try { const r = await api(`/api/ai/translate/${encodeURIComponent(m.id)}`, { method: 'POST', body: { lang: to, refresh } }); setD(r.translation); setHidden(false); } catch (e) { setErr(e.message); } finally { setBusy(false); }
+    try { const r = await api(`/api/ai/translate/${encodeURIComponent(m.id)}`, { method: 'POST', body: { lang: to, refresh } }); if (mine()) { setD(r.translation); setHidden(false); } } catch (e) { if (mine()) setErr(e.message); } finally { if (mine()) setBusy(false); }
   };
   const box = 'flex: none; border-radius: 16px; background: var(--surface2); border: 1px solid var(--border); padding: 12px 14px; display: flex; flex-direction: column; gap: 10px; min-width: 0';
   return html`<section aria-label="Translation" style=${box}>

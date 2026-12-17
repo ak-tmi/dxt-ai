@@ -611,6 +611,8 @@ export function createApi({ config, dxt, ai, store, cache, sync, log, hooks, gat
   }, { ai: true });
 
   // One-paragraph AI summary of a peak, dip, or sentiment high/low: key topics and the authors behind them.
+  // The hover box is sized for up to about 75 words. The prompt asks for 45 to 65 because the fast model, answering
+  // without reasoning first, runs some 10 to 20 words over what it is asked for (measured 14 Dec 2026).
   // Written on first request, then saved and reused for the same point and settings.
   const POINT_KINDS = ['peak', 'dip', 'positive', 'negative'];
   r.post('/api/ai/peak', async (req, res) => {
@@ -625,11 +627,13 @@ export function createApi({ config, dxt, ai, store, cache, sync, log, hooks, gat
     const series = typeof b.series === 'string' && /^(all|c\d{1,10}|ch\d{1,2}|positive|neutral|negative)$/.test(b.series) ? b.series : null;
     const c = { range, ds };
     const { key: sk, params: sp } = summaryKey('peak', c, { lang: b.lang, filters: null });
-    const pkey = crypto.createHash('sha256').update(JSON.stringify({ sk, key, kind, params, series })).digest('hex');
-    const saved = b.refresh ? null : store.getSummary(pkey);
-    if (saved?.body?.text && !/cut short at the length limit/.test(saved.body.text)) return sendJson(res, 200, { text: saved.body.text, saved: true, savedAt: saved.createdAt });
     const pts = pointItems({ items: visible(ds.items), campaigns, range, tz: config.tz, key, kind, params, series });
     if (!pts.focus.length) throw new HttpError(400, 'No mentions behind this point');
+    // The paragraph quotes counts, so it is saved for those counts: when posts are added to or removed from the
+    // point (the current hour or day still filling up, a late sync, an exclusion) it is written afresh.
+    const pkey = crypto.createHash('sha256').update(JSON.stringify({ sk, key, kind, params, series, n: [pts.all.length, pts.focus.length] })).digest('hex');
+    const saved = b.refresh ? null : store.getSummary(pkey);
+    if (saved?.body?.text && !/cut short at the length limit/.test(saved.body.text)) return sendJson(res, 200, { text: saved.body.text, saved: true, savedAt: saved.createdAt });
     const out = await cache.wrap(`peak:${pkey}`, async () => {
       usage.guard();
       const unit = range === 'today' ? `hour ${key.padStart(2, '0')}:00–${key.padStart(2, '0')}:59 (${config.tz})` : `day ${key}`;
@@ -638,7 +642,7 @@ export function createApi({ config, dxt, ai, store, cache, sync, log, hooks, gat
         model: config.fastModel, maxTokens: 2500, quick: config.quickAnswers,
         messages: [
           { role: 'system', content: `${(await brandLine()) ? `${SYSTEM_PROMPT}\n${await brandLine()}` : SYSTEM_PROMPT}` },
-          { role: 'user', content: `${pointContext(pts, campaigns)}\n\n${langLine(b.lang)}\nThis is ${what} in the ${unit}. Write ONE paragraph of 45 to 75 words, no heading, no list, no preamble: name the two or three key topics concretely (what happened, which product or issue), and the authors or outlets driving them, with their counts from <stats>.${kind === 'positive' || kind === 'negative' ? ` Explain what made the tone ${kind}.` : ''} Use only <stats> and <posts>; do not invent causes.` },
+          { role: 'user', content: `${pointContext(pts, campaigns)}\n\n${langLine(b.lang)}\nThis is ${what} in the ${unit}. Write ONE paragraph of 45 to 65 words, in at most three sentences, no heading, no list, no preamble. Count the words: more than 65 is too long, so leave out the least important detail to stay within it. Name the two or three key topics concretely (what happened, which product or issue), and the authors or outlets driving them, with their counts from <stats>.${kind === 'positive' || kind === 'negative' ? ` Explain what made the tone ${kind}.` : ''} Use only <stats> and <posts>; do not invent causes.` },
         ],
       });
       await usage.record({ action: 'peak', label: `Peak summary · ${kind} ${range === 'today' ? `${key}:00` : key}`, model: r2.model, usage: r2.usage });

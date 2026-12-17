@@ -41,7 +41,7 @@ function Trend({ trend, tz, net, latest, ready }) {
   const aiOn = status?.openrouter?.configured;
   // The AI paragraphs for the marked points are written in the background once the period has fully loaded.
   const reqOf = (e) => ({ range, campaigns: campaignIds, lang, key: e.key, kind: e.kind });
-  usePrewritePoints([...(trend.events || []), ...(trend.sentimentEvents || [])].map(reqOf), Boolean(ready && aiOn && status.openrouter.prewrite !== false));
+  usePrewritePoints([...(trend.events || []), ...(trend.sentimentEvents || [])].filter((e) => !e.filling).map(reqOf), Boolean(ready && aiOn && status.openrouter.prewrite !== false));
   const [hover, setHover] = useState(null);
   // Clicking a marked point opens My Data on the posts of that day or hour (sentiment markers also filter by
   // that sentiment). On a touch screen the first tap shows the summary box and the second opens the posts.
@@ -255,6 +255,6 @@ export function Home() {
       ${tile('Engagements', fmtN(o.totals.socialEngagement), `across ${fmtN(o.totals.socialPosts)} social posts`, 'var(--accent-text)')}
       ${tile('Highest reach', w ? fmtCompact(w.reach) : '–', w ? `${w.author} · ${fmtN(w.count)} mentions` : '')}
     </div>
-    <${Trend} trend=${o.trend} tz=${tz} net=${net} ready=${data.meta.complete} latest=${range === 'today' && o.latest ? hm(o.latest, tz) : null} />
+    <${Trend} trend=${o.trend} tz=${tz} net=${net} ready=${!loading && data.meta.complete} latest=${range === 'today' && o.latest ? hm(o.latest, tz) : null} />
     <p style="margin: 0; font-size: 12px; color: var(--label)">Data: DXT360 My Data, ${fmtN(o.total)} mentions${span ? ` captured ${span.replace(/^Today · /, 'today ')}` : ''}, synced ${data.meta.syncedAt ? hm(data.meta.syncedAt, tz) : '–'} ${tzName}${o.totals.untimed ? `. ${fmtN(o.totals.untimed)} mentions have no time and are left out of the trend lines` : ''}.</p>`}`;
 }

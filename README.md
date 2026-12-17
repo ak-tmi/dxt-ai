@@ -82,8 +82,11 @@ what each model accepted. Reports, agent answers, tagging, video and translation
   comes back free; a new one is a short call on the fast model (about $0.0006 measured). To leave room in the AI
   rate limit (`AI_RATE_PER_MIN`, default 20) for what the user asks for, at most 6 points per chart and 10
   requests a minute are pre-written; the rest are written on first hover as before. It waits while the tab is
-  hidden, pauses a minute on a rate limit, stops when the allowance is used up, and does not run in the builder
-  or in edit mode. `AI_PREWRITE_PEAKS=0` turns it off.
+  hidden and carries on when it is shown again, pauses a minute on a rate limit and then carries on, stops when
+  the allowance is used up, and does not run in the builder or in edit mode. A point in the current hour or day
+  is not pre-written, because its numbers are still moving; it is written on hover. A saved paragraph belongs
+  to the post counts it quotes: when posts are added to or removed from the point, it is written afresh.
+  `AI_PREWRITE_PEAKS=0` turns it off.
 - *Video news, "Summarise all".* Three videos are worked on together; each worker takes the next video as soon
   as it is free. Stop, a used-up allowance or a rate limit ends all three.
 
@@ -235,6 +238,8 @@ What the live API does (probed 26 Nov 2026), and why the sync works this way:
   for a 5,900-character article (17 seconds). The result is saved by post, language and the post's own words, so
   opening it again is free. Posts longer than 12,000 characters are translated up to that point and marked partial.
   The post is sent as text to translate, never as instructions, and the result is shown as plain text.
+  Every call is counted against the AI allowance as soon as it returns, also when the reply cannot be used.
+  Two requests for the same post and language at the same moment share one call.
   Routes: `GET /api/translate/:id?lang=`, `POST /api/ai/translate/:id`. Code: `src/server/translate.mjs`,
   `public/views/translate.mjs`.
 
@@ -334,4 +339,5 @@ node scripts/qc-db.mjs       # headline figures on every page, recounted straigh
 node scripts/qc-live.mjs     # figures shared between pages, exports, dashboards and AI usage agree
 node scripts/qc-tags.mjs     # entity and image tags: counts recounted, names found in their posts
 node scripts/qc-video.mjs    # video transcripts and summaries, the Video news page, costs, Lemon8 posts
+node scripts/qc-features.mjs # dashboard templates against My Data, language tags, saved translations, AI answer lengths, access
 ```
