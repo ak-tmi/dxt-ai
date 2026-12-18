@@ -211,7 +211,7 @@ export function createApi({ models, checks, decks, config, dxt, ai, store, cache
       openrouter: { configured: ai.configured(), source: sources.OPENROUTER_API_KEY || null, model: config.model, models: config.allowedModels, prewrite: config.prewritePeaks },
       demo: config.demo, tz: config.tz, retentionDays: config.retentionDays, sync: sync.status(rangeStart('today', config.tz)),
       // The account name is a setting; the client number comes from the DXT360 sign-in (known once it has signed in).
-      account: { name: store.kvGet('accountName') ?? config.accountName, clientId: dxt.account?.()?.clientId ?? null },
+      account: { name: store.kvGet('accountName') ?? config.accountName, icon: config.accountIcon || null, clientId: dxt.account?.()?.clientId ?? null },
       heapMB: Math.round(process.memoryUsage().heapUsed / 1e6),
     });
   });

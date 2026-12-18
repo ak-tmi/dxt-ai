@@ -51,6 +51,8 @@ export function loadConfig(env = process.env) {
     // Shown in the header. The DXT360 data API gives a client number but no account name, so it is set here
     // or in Setup.
     accountName: String(env.ACCOUNT_NAME || s.accountName || '').slice(0, 60),
+    // The workspace's icon in the header and menu (else its initials): a picture in public/, e.g. /byd-logo.jpg.
+    accountIcon: ((v) => (/^\/[\w-]+(\/[\w-]+)*\.(png|jpe?g|svg|webp)$/i.test(v) ? v : ''))(String(env.ACCOUNT_ICON || s.accountIcon || '').trim()),
     // Sign-in for the app's pages: a default user and an admin, both from the environment (or .env.local). There are no
     // built-in passwords: without one, nobody can sign in. Without an admin, the default user is the admin.
     // LOGIN_PREVIEW=1 shows the default user (never the admin) on the login page; LOGIN=0 switches sign-in off.

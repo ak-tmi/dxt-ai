@@ -145,7 +145,10 @@ services:
 
       # Name shown in the header (the DXT360 data API gives only a client number).
       - key: ACCOUNT_NAME
-        value: Regional Demo
+        value: BYD Regional
+      # The workspace's icon in the header and menu: a picture in public/.
+      - key: ACCOUNT_ICON
+        value: /byd-logo.jpg
 
       # ── DXT360 data API ──────────────────────────────────
       # The same three values the production app uses; a new sign-in here does not

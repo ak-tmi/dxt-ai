@@ -947,7 +947,7 @@ test('word cloud layout: served from the allow-list only, and the page can impor
 
 test('account name: a setting shown in the header; the data service gives only a client number', async () => {
   const st = (await get('/api/status')).j;
-  assert.deepEqual(st.account, { name: '', clientId: null }, 'no name until one is set; the mock token carries no client number');
+  assert.deepEqual(st.account, { name: '', icon: null, clientId: null }, 'no name or icon until one is set; the mock token carries no client number');
   assert.equal((await post('/api/account', { name: 'x'.repeat(61) })).status, 400);
   assert.equal((await post('/api/account', { name: 'Regional Demo' }, { Origin: 'http://evil.example' })).status, 403);
   assert.deepEqual(await (await post('/api/account', { name: '  Regional <b>Demo</b>\n ' })).json(), { name: 'Regional b Demo /b', clientId: null }, 'markup characters and line breaks are removed');

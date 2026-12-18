@@ -506,7 +506,8 @@ full values never reach the browser (`src/server/connection.mjs`, `public/views/
 
 The DXT360 data API identifies the account only by a number: the sign-in token's readable part carries
 `client_id` and `user_id`, and every mention carries `client_id_i`. No response gives the account's name, so the
-name shown in the header is a setting: Setup → Connection, or `ACCOUNT_NAME` in the environment.
+name shown in the header is a setting: Setup → Connection, or `ACCOUNT_NAME` in the environment. Its round icon is `ACCOUNT_ICON`, a
+picture in `public/` (`/byd-logo.jpg`, BYD's logo from its official X account); without one the icon shows the name's initials.
 
 ## Links from dashboards to posts, the loading banner, and Setup
 

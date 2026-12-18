@@ -155,6 +155,9 @@ export function Header({ path, lang, setLang, theme, setTheme }) {
   // The account's name (set in Setup) and its initials for the round badges.
   const accountName = status?.account?.name || 'DXT360 Analytics';
   const badge = accountName.split(/\s+/).filter(Boolean).slice(0, 2).map((w) => [...w][0]).join('').toUpperCase() || 'DA';
+  // The workspace's icon (ACCOUNT_ICON) where it has one, else its initials.
+  const wsIcon = status?.account?.icon || null;
+  const ws = (size) => (wsIcon ? html`<img src=${wsIcon} alt="" width=${size} height=${size} style=${`display: block; width: ${size}px; height: ${size}px; border-radius: 999px; object-fit: cover; background: #fff`} />` : badge);
   // The signed-in person: a Google user's name and photo; otherwise the account's initials, as before.
   const me = useData('/api/session').data;
   const person = me?.profile?.name || null;
@@ -194,13 +197,12 @@ export function Header({ path, lang, setLang, theme, setTheme }) {
     notif.toggle();
   };
   const synced = status?.sync?.syncedAt ? `Synced from DXT360 at ${fmtTime(status.sync.syncedAt, tz, { date: false })}` : t.synced;
-  const ai = status?.openrouter;
 
   return html`<header style="display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px; max-width: 1920px; margin: 0 auto; padding: 18px clamp(14px, 3vw, 56px) 4px; box-sizing: border-box; position: relative; z-index: 30">
   <div style="display: flex; align-items: center; gap: 12px; min-width: 0">
     <a href="/" aria-label="DXT360, go to Home" style="display: inline-flex; align-items: center; flex: none"><img src="/dxt360-logo.svg" alt="DXT360" style="height: 30px; width: auto; display: block" /></a>
     <span class="glass hdr-project" title="Account" style="height: 40px; padding: 0 14px 0 6px; border-radius: 999px; display: inline-flex; align-items: center; gap: 8px; color: var(--text); font-size: 14px; font-weight: 600">
-      <span aria-hidden="true" style="width: 28px; height: 28px; border-radius: 999px; background: var(--chip); display: inline-flex; align-items: center; justify-content: center; font-size: 11px; font-weight: 700">${badge}</span>
+      <span aria-hidden="true" style="width: 28px; height: 28px; border-radius: 999px; background: var(--chip); display: inline-flex; align-items: center; justify-content: center; font-size: 11px; font-weight: 700; overflow: hidden">${ws(28)}</span>
       <span style="max-width: 220px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap">${accountName}</span>
     </span>
   </div>
@@ -266,14 +268,9 @@ export function Header({ path, lang, setLang, theme, setTheme }) {
           <div style="min-width: 0"><div style="font-family: var(--font-d); font-weight: 700; font-size: 16px; overflow-wrap: anywhere">${person}</div><div style="font-size: 12px; color: var(--muted); overflow-wrap: anywhere">${me.user}${me.role === 'admin' ? ' · admin' : ''}</div></div>
         </div>` : null}
         <div style="display: flex; align-items: center; gap: 12px">
-          <span aria-hidden="true" style="flex: none; width: 44px; height: 44px; border-radius: 999px; border: 2px solid var(--cta); color: var(--accent-text); display: inline-flex; align-items: center; justify-content: center; font-weight: 800">${badge}</span>
-          <div style="min-width: 0"><div style="font-family: var(--font-d); font-weight: 700; font-size: 16px; overflow-wrap: anywhere">${accountName}</div><div style="font-size: 12px; color: var(--accent-text); font-weight: 600">${status?.demo ? 'Mock mode' : 'Local prototype'}${status?.account?.clientId ? ` · DXT360 client ${status.account.clientId}` : ''}</div></div>
+          <span aria-hidden="true" style="flex: none; width: 44px; height: 44px; border-radius: 999px; border: 2px solid var(--cta); color: var(--accent-text); display: inline-flex; align-items: center; justify-content: center; font-weight: 800; overflow: hidden">${ws(40)}</span>
+          <div style="min-width: 0; font-family: var(--font-d); font-weight: 700; font-size: 16px; overflow-wrap: anywhere">${accountName}</div>
         </div>
-        <section style="border-radius: 14px; background: var(--chip); padding: 12px; display: flex; flex-direction: column; gap: 8px; font-size: 12px">
-          <div style="font-weight: 700; letter-spacing: 0.06em; text-transform: uppercase; color: var(--label)">${t.connection}</div>
-          <div style="display: flex; align-items: center; gap: 8px"><span style=${`color: ${status?.dxt360?.configured ? 'var(--pos-text)' : 'var(--neg-text)'}; display: inline-flex`}>${svg(I.ok, 14)}</span>DXT360 data API · ${status?.dxt360?.configured ? 'connected' : 'not set'}</div>
-          <div style="display: flex; align-items: center; gap: 8px"><span style=${`color: ${ai?.configured ? 'var(--pos-text)' : 'var(--neg-text)'}; display: inline-flex`}>${svg(I.ok, 14)}</span>AI · ${ai?.configured ? 'connected' : 'not set'}</div>
-        </section>
         <div role="group" aria-label=${t.language} style="display: flex; flex-direction: column; gap: 6px">
           <div style="font-size: 12px; font-weight: 700; letter-spacing: 0.06em; text-transform: uppercase; color: var(--label)">${t.language}</div>
           <div style="display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 4px; padding: 4px; border-radius: 999px; background: var(--chip)">
