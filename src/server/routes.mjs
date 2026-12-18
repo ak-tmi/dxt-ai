@@ -49,7 +49,7 @@ const v = {
   },
 };
 
-export function createApi({ models, checks, decks, config, dxt, ai, store, cache, sync, log, hooks, gate, tagger, video, videoNews, lemon8, engage, accounts, sessions, shared, uploads, connection }) {
+export function createApi({ models, checks, decks, config, dxt, ai, store, cache, sync, log, hooks, gate, tagger, video, videoDl, videoNews, lemon8, engage, accounts, sessions, shared, uploads, connection }) {
   const r = createRouter();
   const isAdmin = (req) => !sessions?.enabled || sessions.role(sessions.verify(parseCookies(req)[sessions.cookieName])) === 'admin';
   registerConnection(r, { store, ...connection, isAdmin });
@@ -1079,6 +1079,17 @@ export function createApi({ models, checks, decks, config, dxt, ai, store, cache
     if (!found.length) throw new HttpError(404, 'Post not found');
     store.setSentiment(found, b.sentiment, who(req));
     sendJson(res, 200, { changed: found.length, mentions: found.map((id) => ({ id, sentiment: store.getMention(id).sentiment })) });
+  });
+  // Video download: what would be saved (read from the platform), then the file itself after the user confirms.
+  r.get('/api/video/:id/download-info', async (req, res, { params }) => {
+    if (!videoDl) throw new HttpError(503, 'Video download is not available');
+    sendJson(res, 200, await videoDl.info(mentionFor(params.id)));
+  });
+  r.get('/api/video/:id/download', async (req, res, { params, query }) => {
+    if (!videoDl) throw new HttpError(503, 'Video download is not available');
+    if (query.confirm !== '1') throw new HttpError(400, 'Confirm the download first');
+    const fail = videoDl.stream(mentionFor(params.id), req, res);
+    if (fail) throw new HttpError(fail.status, fail.message);
   });
   r.get('/api/video/:id', async (req, res, { params, query }) => {
     if (!video) throw new HttpError(503, 'Video analysis is not available');

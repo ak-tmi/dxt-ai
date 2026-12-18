@@ -17,6 +17,7 @@ import { createWebhooks } from './webhooks.mjs';
 import { createTagger } from './tagger.mjs';
 import { createChecks } from './checks.mjs';
 import { createVideo } from './video.mjs';
+import { createVideoDownloads } from './videodl.mjs';
 import { createVideoNews } from './videonews.mjs';
 import { createLemon8 } from './lemon8.mjs';
 import { createCommentLookup } from './comments.mjs';
@@ -94,6 +95,7 @@ export async function createServer({ env = appEnv(ROOT), secrets: injected, stor
     const checks = createChecks({ store, ai, config, log, tagger, visible: shown, campaigns: () => shared.campaigns() });
     const LANGS = { EN: 'English', ID: 'Bahasa Indonesia', MY: 'Bahasa Melayu', TH: 'Thai' };
     const video = createVideo({ store, ai, config, log });
+    const videoDl = createVideoDownloads({ config, log });
     const videoNews = createVideoNews({ store, video, ai, config, log, visible: shown, campaigns: () => shared.campaigns(), langName: (l) => LANGS[l] || 'English' });
     const sessions = createSessions({ store, config, env });
     const accounts = createAccounts({ store, ai, config, log, tagger, brands: () => shared.campaigns() });
@@ -108,7 +110,7 @@ export async function createServer({ env = appEnv(ROOT), secrets: injected, stor
     const uploads = createUploads({ store, config, secrets, lemon8, log, keepDays: sync.keepDays, campaigns: () => shared.campaigns(),
       onNew: (ms) => { tagger.kick(); checks.kick(); return hooks.onNewMentions(ms, notExcluded); } });
     const decks = createDecks({ store, ai, config, log });
-    const api = createApi({ models, checks, decks, config, dxt, ai, store, cache, sync, log, hooks, gate, tagger, video, videoNews, lemon8, engage, accounts, sessions, shared, uploads, connection: { secrets, sources, held, changeKey, reset } });
+    const api = createApi({ models, checks, decks, config, dxt, ai, store, cache, sync, log, hooks, gate, tagger, video, videoDl, videoNews, lemon8, engage, accounts, sessions, shared, uploads, connection: { secrets, sources, held, changeKey, reset } });
     if (!held) { lemon8.schedule(); engage.schedule(); }
     return { store, sync, hooks, tagger, checks, video, videoNews, lemon8, engage, accounts, sessions, uploads, api, held };
   }

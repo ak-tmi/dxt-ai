@@ -79,6 +79,9 @@ export function loadConfig(env = process.env) {
     translateModel: env.TRANSLATE_MODEL || s.translateModel || 'google/gemma-4-31b-it',
     videoAuto: env.VIDEO_AUTO === '1',
     videoMaxFileMb: int(env.VIDEO_MAX_FILE_MB, 18, 1, 40),
+    // Video download (videodl.mjs): where yt-dlp is (default <project>/bin/yt-dlp) and the largest file sent.
+    ytdlpPath: env.YTDLP_PATH || null,
+    videoDownloadMaxMb: int(env.VIDEO_DOWNLOAD_MAX_MB, 500, 10, 4000),
     // Lemon8: public hashtag and keyword pages, read politely (a few pages per run, a pause between requests).
     // Off until switched on in Setup.
     lemon8Enabled: env.LEMON8_ENABLED === '1',

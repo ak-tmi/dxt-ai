@@ -4,6 +4,18 @@ import { html, useApp, useData, qs, api, fmtN, fmtCredits, creditsNumber, useSta
 import { Loading, ErrorBox, Empty, DataNote, CampTag, PostTime, LangTag } from '../components.mjs';
 import { FilterBar, DashTabs } from '../header.mjs';
 import { runPool } from '../pool.mjs';
+import { ConfirmDialog } from './postactions.mjs';
+import { render } from 'preact';
+
+// Draws its children at the end of the page: the detail panel's glass effect makes position: fixed relative to the
+// panel, so a dialog drawn inside it would sit far down the page instead of over it.
+function Portal({ children }) {
+  const el = useRef(null);
+  if (!el.current) el.current = document.createElement('div');
+  useEffect(() => { document.body.appendChild(el.current); return () => { render(null, el.current); el.current.remove(); }; }, []);
+  useEffect(() => { render(children, el.current); });
+  return null;
+}
 
 const SITE = { youtube: 'YouTube', tiktok: 'TikTok', instagram: 'Instagram', facebook: 'Facebook', file: 'X' };
 const H1 = 'margin: 0; font-family: var(--font-d); font-weight: 800; font-size: 36px; letter-spacing: -0.025em; line-height: 1.15';
@@ -32,6 +44,39 @@ function Summary({ s, t, campaigns = [], compact = false }) {
   </div>`;
 }
 
+// Download the post's video to this computer: what would be saved is read from the platform first and shown in a
+// confirmation; the file then comes through the server (videodl.mjs) as a normal browser download.
+const clock = (s) => { s = Math.round(s); const h = Math.floor(s / 3600), mm = Math.floor((s % 3600) / 60), ss = String(s % 60).padStart(2, '0'); return h ? `${h}:${String(mm).padStart(2, '0')}:${ss}` : `${mm}:${ss}`; };
+function VideoDownload({ m }) {
+  const [state, setState] = useState(null); // null | 'checking' | { info } | 'started'
+  const [err, setErr] = useState(null);
+  useEffect(() => { setState(null); setErr(null); }, [m.id]);
+  const check = async () => {
+    setState('checking'); setErr(null);
+    try {
+      const info = await api(`/api/video/${encodeURIComponent(m.id)}/download-info`);
+      if (!info.available) { setErr(info.reason); setState(null); } else if (info.tooBig) { setErr(`The video is about ${Math.round(info.sizeBytes / 1e6)} MB, more than the ${info.maxMb} MB download limit.`); setState(null); } else setState({ info });
+    } catch (e) { setErr(e.message); setState(null); }
+  };
+  const go = () => {
+    const a = document.createElement('a');
+    a.href = `/api/video/${encodeURIComponent(m.id)}/download?confirm=1`; a.download = state.info.file;
+    document.body.appendChild(a); a.click(); a.remove();
+    setState('started');
+  };
+  const i = state?.info;
+  const facts = i ? [i.platform, i.duration ? clock(i.duration) : null, i.height ? `${i.height}p` : null, i.sizeBytes ? `about ${(i.sizeBytes / 1e6).toFixed(1)} MB` : 'size not given by the platform'].filter(Boolean).join(' · ') : '';
+  return html`<div style="display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; font-size: 12px">
+    <button type="button" class="btn btn-sm" disabled=${state === 'checking'} onClick=${check}>${state === 'checking' ? html`<span class="spinner" aria-hidden="true" style="width: 12px; height: 12px"></span> Checking the video…` : 'Download video'}</button>
+    ${state === 'started' ? html`<span role="status" style="color: var(--muted)">Download started: your browser shows its progress.</span>` : null}
+    ${err ? html`<span role="alert" style="color: var(--neg-text); flex: 1 1 200px; overflow-wrap: anywhere">${err}</span>` : null}
+    ${i ? html`<${Portal}><${ConfirmDialog} title="Download this video?" text=${`${i.title ? `“${i.title}”` : 'This video'} will be saved to this computer as ${i.file}.`} yes="Download" onYes=${go} onClose=${() => setState(null)}>
+      <p style="margin: 0; font-size: 13px; color: var(--text)">${facts}</p>
+      <p style="margin: 0; font-size: 12px; line-height: 1.5; color: var(--muted)">It comes from ${i.platform} as it is now. Check that you may keep it: the platform's terms may not allow downloading.</p>
+    </${ConfirmDialog}></${Portal}>` : null}
+  </div>`;
+}
+
 // In a post's detail panel: analyse on request, then show the saved result.
 export function VideoAnalysis({ m }) {
   const { lang, t, campaigns } = useApp();
@@ -50,7 +95,7 @@ export function VideoAnalysis({ m }) {
   if (!kind) return null;
   const box = 'flex: none; border-radius: 16px; background: var(--surface2); border: 1px solid var(--border); padding: 14px; display: flex; flex-direction: column; gap: 10px; min-width: 0';
   if (!d) return html`<div style=${box}><${Loading} label="Checking the video" /></div>`;
-  if (!d.supported) return html`<div style=${`${box}; font-size: 12px; color: var(--muted)`}><div style=${LABEL}>What is said in the video</div>Not available for ${SITE[kind] || 'this platform'}: it does not give out the video file, so the sound cannot be analysed here. YouTube and X videos can.</div>`;
+  if (!d.supported) return html`<div style=${`${box}; font-size: 12px; color: var(--muted)`}><div style=${LABEL}>What is said in the video</div>Not available for ${SITE[kind] || 'this platform'}: it does not give out the video file, so the sound cannot be analysed here. YouTube and X videos can.<${VideoDownload} m=${m} /></div>`;
   const run = async (refresh) => {
     setBusy(true); setErr(null);
     try { setD(await api(`/api/ai/video/${encodeURIComponent(m.id)}`, { method: 'POST', body: { lang, refresh } })); } catch (e) { setErr(e.message); } finally { setBusy(false); }
@@ -61,6 +106,7 @@ export function VideoAnalysis({ m }) {
       <div style=${`${LABEL}; flex: 1`}>What is said in the video</div>
       ${a ? html`<span style="font-size: 11px; color: var(--label)">${[a.language, a.length].filter(Boolean).join(' · ')}</span>` : null}
     </div>
+    <${VideoDownload} m=${m} />
     ${busy ? html`<p role="status" style="margin: 0; font-size: 13px; color: var(--muted)"><span class="spinner" style="display: inline-block; vertical-align: -2px; width: 12px; height: 12px"></span> Listening to the video and writing it up. A few minutes of video take about half a minute.</p>`
     : !a ? html`
       ${d.error ? html`<p style="margin: 0; font-size: 12px; color: var(--muted)">An earlier try could not read this video. You can try again.</p>` : null}

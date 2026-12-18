@@ -49,8 +49,15 @@ services:
     plan: 1c-2g
 
     # Runtime packages only (preact, htm, d3, d3-cloud), exactly as pinned in
-    # package-lock.json. There is nothing to compile.
-    buildCommand: npm ci --omit=dev
+    # package-lock.json. There is nothing to compile. Then the video downloader
+    # (yt-dlp's standalone Linux build, about 35 MB) into bin/, checked against the
+    # checksum list of the same release; the build fails if it does not match.
+    buildCommand: >-
+      npm ci --omit=dev &&
+      mkdir -p bin &&
+      curl -fsSL -o bin/yt-dlp https://github.com/yt-dlp/yt-dlp/releases/latest/download/yt-dlp_linux &&
+      curl -fsSL https://github.com/yt-dlp/yt-dlp/releases/latest/download/SHA2-256SUMS | grep ' yt-dlp_linux$' | sed 's| yt-dlp_linux$| bin/yt-dlp|' | sha256sum -c - &&
+      chmod +x bin/yt-dlp
 
     # The heap limit stays under the plan's 2 GB so the process fails cleanly
     # instead of being killed. Raise it together with the plan.
