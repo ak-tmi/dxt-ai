@@ -815,6 +815,18 @@ test('loading older mentions: cancel and resume are same-origin writes and repor
   assert.equal(r.stopped, false); assert.equal(r.complete, true);
 });
 
+test('dashboard tabs: each person\'s order is kept; only tab addresses are accepted', async () => {
+  assert.deepEqual((await get('/api/dashboards')).j.order, [], 'no order until one is set');
+  const order = ['/dashboards/video-news', '/', '/dashboards/view?id=abc-123', '/dashboards/entities'];
+  const r = await post('/api/dashboard-order', { order: [...order, '/', 'https://evil.example', '/api/status', '/dashboards/view?id=<x>', 42] });
+  assert.equal(r.status, 200);
+  assert.deepEqual((await r.json()).order, order, 'duplicates and anything that is not a tab are dropped');
+  assert.deepEqual((await get('/api/dashboards')).j.order, order);
+  assert.equal((await post('/api/dashboard-order', { order: 'x' })).status, 400);
+  assert.equal((await post('/api/dashboard-order', { order: [] }, { Origin: 'http://evil.example' })).status, 403);
+  assert.equal((await post('/api/dashboard-order', { order: [] })).status, 200);
+});
+
 test('dashboard links: a day or hour filter matches the trend chart, and issues carry search words', async () => {
   // Every day of the 7-day trend: My Data filtered to that day shows exactly the posts the chart counts there.
   const ov = (await get('/api/overview?range=7d')).j.overview;

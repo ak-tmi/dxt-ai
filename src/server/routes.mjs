@@ -659,7 +659,19 @@ export function createApi({ models, checks, decks, config, dxt, ai, store, cache
 
   // ---- custom dashboards
   const knownIds = async () => (await campaignsList()).map((c) => c.id);
-  r.get('/api/dashboards', async (req, res) => sendJson(res, 200, { dashboards: store.listDashboards() }));
+  // Each person's order of the dashboard tabs (they drag a tab's name to move it), kept per user so it follows them
+  // to any device. Entries are tab addresses; anything else is dropped, and tabs not in the list keep their place.
+  const ORDER_ENTRY = /^\/(dashboards\/(key-influencers|comparison|entities|video-news|view\?id=[\w-]{1,64}))?$/;
+  const orderKey = (req) => `dashOrder:${(sessions?.enabled && sessions.verify(parseCookies(req)[sessions.cookieName])) || '_'}`;
+  const orderOf = (req) => { try { const o = JSON.parse(store.kvGet(orderKey(req)) || '[]'); return Array.isArray(o) ? o.filter((x) => ORDER_ENTRY.test(x)) : []; } catch { return []; } };
+  r.get('/api/dashboards', async (req, res) => sendJson(res, 200, { dashboards: store.listDashboards(), order: orderOf(req) }));
+  r.post('/api/dashboard-order', async (req, res) => {
+    const b = await readJson(req);
+    if (!Array.isArray(b.order) || b.order.length > 100) throw new HttpError(400, 'Send the tab order as a list');
+    const order = [...new Set(b.order.map(String).filter((x) => x.length <= 90 && ORDER_ENTRY.test(x)))];
+    store.kvSet(orderKey(req), JSON.stringify(order));
+    sendJson(res, 200, { order });
+  });
   r.post('/api/dashboards', async (req, res) => {
     const b = await readJson(req);
     const spec = validateSpec(b.spec, await knownIds());

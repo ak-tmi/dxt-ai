@@ -44,11 +44,33 @@ function useMenu() {
 
 // AI usage gauge: spend on AI generations the user started (summaries, agent answers, reports), counted down
 // from an allowance (default $10). Refreshes after every AI action and once a minute.
-// Saved custom dashboards, for the Dashboard menu and tabs.
-function useDashboards() {
+// Every dashboard (the built-in ones and the saved ones) in the signed-in person's own order, for the Dashboards
+// menu and the tabs. The order is set by dragging a tab's name (DashTabs) and kept on the server per person.
+const BUILTIN = (t) => [
+  { href: '/', label: t.dashHome, icon: I.dash },
+  { href: '/dashboards/key-influencers', label: t.keyInf, icon: I.star },
+  { href: '/dashboards/comparison', label: 'Comparison', icon: I.sliders },
+  { href: '/dashboards/entities', label: 'Entities', icon: I.spark },
+  { href: '/dashboards/video-news', label: 'Video news', icon: html`<rect x="3" y="5" width="18" height="14" rx="3"/><path d="M10 9.5v5l4.5-2.5z"/>` },
+];
+// Ordered tabs first, in their order; any tab not in the order (a dashboard saved since) after them, as it was.
+export const sortTabs = (list, order) => {
+  const pos = new Map(order.map((h, i) => [h, i]));
+  return list.map((x, i) => [x, pos.has(x.href) ? pos.get(x.href) : 1e6 + i]).sort((a, b) => a[1] - b[1]).map(([x]) => x);
+};
+function useDashList() {
+  const { t, notify } = useApp();
   const d = useData('/api/dashboards');
+  const [local, setLocal] = useState(null); // the order just dropped, shown until the server's copy arrives
   useEffect(() => { const on = () => d.reload(); addEventListener('dashboards-changed', on); return () => removeEventListener('dashboards-changed', on); }, []);
-  return d.data?.dashboards || [];
+  useEffect(() => setLocal(null), [d.data]);
+  const all = [...BUILTIN(t), ...(d.data?.dashboards || []).map((b) => ({ href: `/dashboards/view?id=${b.id}`, label: b.title, icon: I.dash, custom: true }))];
+  const move = async (order) => {
+    setLocal(order);
+    try { await api('/api/dashboard-order', { method: 'POST', body: { order } }); dispatchEvent(new Event('dashboards-changed')); }
+    catch (e) { setLocal(null); notify?.({ msg: `The new order could not be saved: ${e.message}` }); }
+  };
+  return { list: sortTabs(all, local || d.data?.order || []), move };
 }
 
 // Sign out: ends this browser's session and returns to the login page. Hidden when sign-in is switched off.
@@ -169,7 +191,7 @@ export function Header({ path, lang, setLang, theme, setTheme }) {
     : myBadge);
   const dash = useMenu(), rep = useMenu(), help = useMenu(), notif = useMenu(), acct = useMenu();
   const onDash = path === '/' || path.startsWith('/dashboards');
-  const boards = useDashboards();
+  const dashList = useDashList().list;
   const here = path + location.search;
   const onData = path.startsWith('/my-data');
   const onRep = path.startsWith('/reports') || path === '/exports';
@@ -210,12 +232,7 @@ export function Header({ path, lang, setLang, theme, setTheme }) {
     <div style="position: relative" ref=${dash.ref}>
       <button type="button" onClick=${dash.toggle} aria-haspopup="menu" aria-expanded=${dash.open} aria-current=${onDash ? 'page' : null} style=${navBtn(onDash)}>${t.dashboard}${svg(I.chev, 14, `transform: rotate(${dash.open ? 180 : 0}deg); transition: transform 200ms`)}</button>
       ${dash.open ? html`<div role="menu" aria-label=${t.dashboard} style=${`${POP} left: 0; min-width: 230px; padding: 6px; display: flex; flex-direction: column; gap: 2px`}>
-        <a role="menuitem" href="/" onClick=${dash.close} aria-current=${path === '/' ? 'page' : null} style=${`${ITEM}; background: ${path === '/' ? 'var(--cta-soft)' : 'transparent'}`}><span style="color: var(--accent-text); display: inline-flex">${svg(I.dash)}</span>${t.dashHome}</a>
-        <a role="menuitem" href="/dashboards/key-influencers" onClick=${dash.close} aria-current=${path === '/dashboards/key-influencers' ? 'page' : null} style=${`${ITEM}; background: ${path === '/dashboards/key-influencers' ? 'var(--cta-soft)' : 'transparent'}`}><span style="color: var(--accent-text); display: inline-flex">${svg(I.star)}</span>${t.keyInf}</a>
-        <a role="menuitem" href="/dashboards/comparison" onClick=${dash.close} aria-current=${path === '/dashboards/comparison' ? 'page' : null} style=${`${ITEM}; background: ${path === '/dashboards/comparison' ? 'var(--cta-soft)' : 'transparent'}`}><span style="color: var(--accent-text); display: inline-flex">${svg(I.sliders)}</span>Comparison</a>
-        <a role="menuitem" href="/dashboards/entities" onClick=${dash.close} aria-current=${path === '/dashboards/entities' ? 'page' : null} style=${`${ITEM}; background: ${path === '/dashboards/entities' ? 'var(--cta-soft)' : 'transparent'}`}><span style="color: var(--accent-text); display: inline-flex">${svg(I.spark)}</span>Entities</a>
-        <a role="menuitem" href="/dashboards/video-news" onClick=${dash.close} aria-current=${path === '/dashboards/video-news' ? 'page' : null} style=${`${ITEM}; background: ${path === '/dashboards/video-news' ? 'var(--cta-soft)' : 'transparent'}`}><span style="color: var(--accent-text); display: inline-flex">${svg(html`<rect x="3" y="5" width="18" height="14" rx="3"/><path d="M10 9.5v5l4.5-2.5z"/>`)}</span>Video news</a>
-        ${boards.map((b) => { const href = `/dashboards/view?id=${b.id}`; return html`<a role="menuitem" href=${href} onClick=${dash.close} aria-current=${here === href ? 'page' : null} style=${`${ITEM}; background: ${here === href ? 'var(--cta-soft)' : 'transparent'}`}><span style="color: var(--accent-text); display: inline-flex">${svg(I.dash)}</span><span style="overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 220px">${b.title}</span></a>`; })}
+        ${dashList.map((x) => html`<a role="menuitem" href=${x.href} onClick=${dash.close} aria-current=${(x.custom ? here : path) === x.href ? 'page' : null} style=${`${ITEM}; background: ${(x.custom ? here : path) === x.href ? 'var(--cta-soft)' : 'transparent'}`}><span style="color: var(--accent-text); display: inline-flex">${svg(x.icon)}</span>${x.custom ? html`<span style="overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 220px">${x.label}</span>` : x.label}</a>`)}
         <div style="height: 1px; background: var(--border); margin: 4px 6px"></div>
         <a role="menuitem" href="/dashboards/new" onClick=${dash.close} style=${`${ITEM}; color: var(--accent-text)`}><span style="display: inline-flex">${svg(I.plus)}</span>New dashboard</a>
       </div>` : null}
@@ -319,12 +336,41 @@ export function FilterBar({ spanLabel, ranges = ['today', '7d', '30d'], compact 
 // "DASHBOARD | Home | Key Influencers" underline tabs.
 export function DashTabs({ current }) {
   const { t } = useApp();
-  const boards = useDashboards();
-  const tab = (href, label) => html`<a role="tab" aria-selected=${current === href} href=${href} style=${`font-size: 13px; font-weight: 600; color: ${current === href ? 'var(--text)' : 'var(--muted)'}; padding-bottom: 10px; ${current === href ? 'border-bottom: 2px solid var(--cta); margin-bottom: -1px' : ''}`}>${label}</a>`;
+  const { list, move } = useDashList();
+  // Drag a tab's name onto another tab to move it before or after that one; Alt + ← / → does the same from the keyboard.
+  const [drag, setDrag] = useState(null), [over, setOver] = useState(null);
+  const reorder = (from, to, after) => {
+    const hrefs = list.map((x) => x.href).filter((h) => h !== from);
+    const i = hrefs.indexOf(to);
+    if (i < 0) return;
+    hrefs.splice(i + (after ? 1 : 0), 0, from);
+    if (hrefs.join() !== list.map((x) => x.href).join()) move(hrefs);
+  };
+  const end = () => { setDrag(null); setOver(null); };
+  const tab = (x, i) => html`<a role="tab" aria-selected=${current === x.href} href=${x.href} draggable="true" title="Drag to move this dashboard (or Alt + ← / →)"
+    class=${`dash-tab${drag === x.href ? ' dragging' : ''}${over?.href === x.href ? (over.after ? ' drop-after' : ' drop-before') : ''}`}
+    onDragStart=${(e) => { setDrag(x.href); e.dataTransfer.effectAllowed = 'move'; e.dataTransfer.setData('text/plain', x.label); }}
+    onDragEnd=${end}
+    onDragOver=${(e) => {
+      if (!drag || drag === x.href) return;
+      e.preventDefault(); e.dataTransfer.dropEffect = 'move';
+      const r = e.currentTarget.getBoundingClientRect(), after = e.clientX > r.left + r.width / 2;
+      if (over?.href !== x.href || over.after !== after) setOver({ href: x.href, after });
+    }}
+    onDragLeave=${(e) => { if (over?.href === x.href && !e.currentTarget.contains(e.relatedTarget)) setOver(null); }}
+    onDrop=${(e) => { e.preventDefault(); if (drag && over) reorder(drag, over.href, over.after); end(); }}
+    onKeyDown=${(e) => {
+      if (!e.altKey || (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight')) return;
+      e.preventDefault();
+      const j = i + (e.key === 'ArrowRight' ? 1 : -1);
+      if (j < 0 || j >= list.length) return;
+      reorder(x.href, list[j].href, e.key === 'ArrowRight');
+      setTimeout(() => document.querySelector(`.dash-tabs a[href="${CSS.escape(x.href)}"]`)?.focus(), 50);
+    }}
+    style=${`font-size: 13px; font-weight: 600; color: ${current === x.href ? 'var(--text)' : 'var(--muted)'}; padding-bottom: 10px; ${current === x.href ? 'border-bottom: 2px solid var(--cta); margin-bottom: -1px' : ''}`}>${x.label}</a>`;
   return html`<div role="tablist" aria-label="Dashboards" class="dash-tabs" style="display: flex; flex-wrap: wrap; align-items: center; gap: 20px; border-bottom: 1px solid var(--border)">
     <span style="font-size: 11px; font-weight: 600; letter-spacing: 0.1em; text-transform: uppercase; color: var(--label); padding-bottom: 10px">${t.dashboard}</span>
-    ${tab('/', t.dashHome)}${tab('/dashboards/key-influencers', t.keyInf)}${tab('/dashboards/comparison', 'Comparison')}${tab('/dashboards/entities', 'Entities')}${tab('/dashboards/video-news', 'Video news')}
-    ${boards.map((b) => tab(`/dashboards/view?id=${b.id}`, b.title))}
+    ${list.map(tab)}
     <a href="/dashboards/new" aria-current=${current === '/dashboards/new' ? 'page' : null} style=${`font-size: 13px; font-weight: 700; color: var(--accent-text); padding-bottom: 10px; ${current === '/dashboards/new' ? 'box-shadow: inset 0 -2px 0 var(--accent-text);' : ''}`}>+ New dashboard</a>
   </div>`;
 }

@@ -400,6 +400,8 @@ article.row,article.glass.card{content-visibility:auto;contain-intrinsic-size:au
 .login-error{margin:0;padding:10px 14px;border-radius:12px;background:var(--neg-soft);font-size:13px;font-weight:600;line-height:1.45;color:var(--neg-text)}.login form .login-error{animation:nudge .35s ease-out}
 .login-google{height:50px;justify-content:center;gap:12px;font-size:15px;font-weight:700;text-decoration:none;background:#fff;color:#1f1f1f;border:1px solid #dadce0}.login-google:hover{background:#f6f8fc;color:#1f1f1f}.login-google svg{flex:none}
 .login-note{margin:0;padding:10px 14px;border-radius:12px;background:var(--chip);font-size:13px;font-weight:600;color:var(--text)}
+.dash-tab{position:relative;cursor:grab}.dash-tab:active{cursor:grabbing}.dash-tab.dragging{opacity:.45}
+.dash-tab.drop-before::before,.dash-tab.drop-after::after{content:"";position:absolute;top:-2px;bottom:6px;width:3px;border-radius:3px;background:var(--cta)}.dash-tab.drop-before::before{left:-12px}.dash-tab.drop-after::after{right:-12px}
 .login-or{display:flex;align-items:center;gap:12px;font-size:12px;color:var(--muted)}.login-or::before,.login-or::after{content:"";flex:1;border-top:1px solid var(--border)}
 .login-preview{display:flex;align-items:center;gap:12px;padding-top:18px;border-top:1px solid var(--border);font-size:13px;line-height:1.55;color:var(--muted)}.login-preview>div{flex:1;min-width:0}.login-preview b{color:var(--text)}
 .login code{font-variant-ligatures:none;white-space:nowrap;color:var(--text)}
