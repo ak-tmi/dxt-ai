@@ -2,7 +2,8 @@
 # DXT360 AI prototype — Render Blueprint
 # ============================================================
 # One web service with a persistent disk. Create it from the
-# Render Dashboard → "New → Blueprint" and point it at this repo.
+# Render Dashboard → "New → Blueprint" and point it at this repo
+# (github.com/ak-tmi/dxt-ai, branch main).
 # Nothing here deploys by itself: this file only describes the
 # service for when you decide to create it.
 #
@@ -11,6 +12,8 @@
 #   - the DXT360 data API login and app code
 #   - the AI service key
 #   - a username and password for the app's login page
+#   - optional platform keys (YouTube, TikHub, Apify); leave them
+#     empty if you don't have them
 #
 # After the first deploy:
 #   1. Copy APP_ACCESS_TOKEN from the service's Environment tab
@@ -37,11 +40,12 @@ services:
     name: dxt360-ai
     runtime: node
     region: singapore          # Same region as the production app; cannot be changed after creation.
+    branch: main
 
     # 1 CPU / 2 GB. The app keeps a compact copy of every stored mention in memory:
-    # measured locally at about 360 MB for 127,000 mentions (30 days), so plan for
-    # roughly 1 GB at the full 95 days it keeps. The 512 MB plan (0.5c-512mb) is too
-    # small; a persistent disk also needs a paid plan.
+    # measured locally (18 Dec 2026) at about 760 MB for 357,000 mentions, the full
+    # 95 days it keeps. The 512 MB plan (0.5c-512mb) is too small; a persistent disk
+    # also needs a paid plan. A workspace with much more data needs 2c-4g.
     plan: 1c-2g
 
     # Runtime packages only (preact, htm, d3, d3-cloud), exactly as pinned in
@@ -64,7 +68,7 @@ services:
     # Holds the SQLite database (mentions, tags, video transcripts, saved AI
     # summaries, settings made in Setup) and the session-signing secret. Without it
     # every deploy would start empty and re-read everything from DXT360.
-    # Measured locally: 723 MB for 30 days of data, so about 2.5 GB at 95 days.
+    # Measured locally (18 Dec 2026): 2.8 GB for 95 days and 357,000 mentions.
     # The size can be raised later but never lowered. A service with a disk runs as
     # a single instance and has a short pause on each deploy.
     disk:
@@ -145,18 +149,35 @@ services:
         value: anthropic/claude-sonnet-5.5
 
       # ── Spend caps (USD) ─────────────────────────────────
-      # All three can be changed later in the app; values saved there live in the
-      # database on the disk and win over these.
-      # Allowance for what people ask for: summaries, agent answers, reports,
-      # dashboard builds, on-demand video analysis.
+      # AI credits: one allowance for all AI work (summaries, the agent, reports,
+      # dashboard builds, video analysis, tagging, AI Noise and sentiment). It can
+      # be changed later in the app; a value saved there lives in the database on
+      # the disk and wins over this one.
       - key: AI_BUDGET_USD
         value: "10"
-      # Background tagging: entities, objects in images, account types.
-      - key: TAG_BUDGET_USD
-        value: "1"
-      # Automatic summaries of listed news programmes (off until switched on in Setup).
-      - key: VIDEO_BUDGET_USD
-        value: "1"
+
+      # Live lookups and follows (fresh figures and comments on posts) and paid
+      # reads in Upload content (Facebook about USD 0.005 a post, TikTok and
+      # Instagram about USD 0.002) share this allowance.
+      - key: COMMENT_BUDGET_USD
+        value: "2"
+
+      # ── Platform keys (optional) ─────────────────────────
+      # Used by live lookup and Upload content. Without them: YouTube and TikTok
+      # are read from their public pages, Instagram and Facebook cannot be read.
+      - key: YOUTUBE_API_KEY
+        sync: false
+      - key: TIKHUB_API_KEY
+        sync: false
+      - key: APIFY_API_KEY
+        sync: false
+
+      # ── Request limit ────────────────────────────────────
+      # Data requests a minute (the page's own files are not counted). Behind
+      # Render every visitor arrives from the proxy's address and shares this
+      # allowance, so it is set above the local default of 600. Maximum 3000.
+      - key: REQUEST_RATE_PER_MIN
+        value: "1500"
 
       # ── Background collection ────────────────────────────
       # The Lemon8 reader stays off until switched on in Setup. Check Lemon8's terms
@@ -168,10 +189,14 @@ services:
 # Things this file cannot set, to know before going live
 # ────────────────────────────────────────────────────
 # - Rate limits are counted per address, and behind Render every visitor arrives
-#   from Render's proxy address. So all visitors share one allowance: 600 requests
-#   a minute in total, 20 AI requests a minute, and 10 sign-in tries a minute.
-#   That is stricter than intended, not looser; it is enough for a handful of
-#   reviewers.
+#   from Render's proxy address. So all visitors share one allowance: 1,500 data
+#   requests a minute (REQUEST_RATE_PER_MIN above; page files are not counted),
+#   20 AI requests a minute, and 10 sign-in tries a minute. That is stricter than
+#   intended, not looser; it is enough for a handful of reviewers.
+# - The disk disables zero-downtime deploys (a short pause on each deploy) and the
+#   service cannot be scaled to more than one instance.
+# - Variables marked `sync: false` are asked for only when the Blueprint is first
+#   created; later changes to them are made in the service's Environment tab.
 # - The first time a period is opened, the app reads it from DXT360 (30 days is
 #   about 1,250 pages and takes a while). After that it stays on the disk.
 # - Settings made locally (brand roles, news programmes, Lemon8 keywords, account
