@@ -540,6 +540,36 @@ an SQLite FTS5 table `search_fts` (trigram tokenizer, `detail=none`) with the po
 - **Rebuild:** `DROP TABLE search_fts; DELETE FROM kv WHERE k LIKE 'searchIndex%';` with the app stopped; the next
   start recreates it and fills it in the background.
 
+## Storage if media were saved (estimate, 18 Dec 2026)
+
+The app saves no pictures or videos today: posts keep links to them and the browser loads them from the platform,
+so the disk holds only the database. If media were copied to the disk, for **500,000 posts** (today's channel mix,
+357,000 posts scaled by 1.40):
+
+| Media | Files | Originals | Resized copies |
+|---|---|---|---|
+| Post pictures (news and social) | ~264,000 | 30–98 GB | 5–10 GB (20–40 KB each, ~400 px WebP) |
+| YouTube thumbnails | ~154,000 | ~2.5 GB | ~1.5 GB (320×180, ~10 KB) |
+| Account pictures (unique) | ~156,000 | ~1 GB | ~0.6 GB (96 px, ~4 KB) |
+| **All pictures** | | **33–102 GB** | **7–12 GB** |
+| Short social videos (reels, TikTok, X) | ~11,400 | ~110 GB (assumed ~10 MB each) | — |
+| Database with the text search index | | ~6 GB | ~6 GB |
+
+- Originals: sizes of 160 randomly chosen files read from their hosts (header only); the low figure uses the median
+  size, the high one the mean (a few very large social pictures raise it).
+- Resized sizes are typical figures for that size and format, not measured on these files. Video sizes are an
+  assumption: the data links to a video's page, not a file. YouTube videos are left out.
+- Disk needed: database + resized pictures about 13–18 GB (a 25 GB disk leaves room to grow); with the short
+  videos about 130 GB.
+
+## Media type filter
+
+My Data → Filter → Categorization → **Media type**: Photos, Videos, Text only (any number; none or all three = no
+filter). Every post is exactly one kind: a video (any platform's video or reel), otherwise a photo (a picture with the
+post, a news article's header image included), otherwise text only (`mediaKind` in `routes.mjs`). Exports and the PDF
+follow it (`media=photo,video`). On the real data over 90 days: 180,002 photos + 118,276 videos + 58,650 text only =
+356,928 posts.
+
 ## Scaling it up
 
 The server is stateless apart from two swappable pieces, so it scales horizontally once these move out of process:

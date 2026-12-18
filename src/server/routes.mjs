@@ -161,6 +161,10 @@ export function createApi({ models, checks, decks, config, dxt, ai, store, cache
     };
   }
 
+  // Media type of a post: a video (any platform's video or reel), otherwise a photo (a picture with the post, a news
+  // article's header image included), otherwise text only. Every post is exactly one of the three.
+  const mediaKind = (m) => (m.media?.video || m.type === 'video' ? 'video' : m.image || m.media?.images?.length ? 'photo' : 'text');
+
   function filtered(q, items, startTs = 0) {
     const channel = v.channel(q.channel), sentiment = v.sentiment(q.sentiment);
     // Source chips: an allow-list of channel ids (empty = all).
@@ -174,7 +178,9 @@ export function createApi({ models, checks, decks, config, dxt, ai, store, cache
     const when = !at ? () => true : (m) => { if (!m.publishedAt) return false; const p = zonedSlot(m.publishedAt, config.tz); return at.date ? p.date === at.date : p.date === today && p.hour === at.hour; };
     const tag = checks && /^[a-z0-9]{6,16}$/.test(q.tag || '') ? q.tag : null;
     const ai = aiFilter(q.ai);
-    const out = items.filter((m) => (channel === null || m.channelId === channel) && (!chans.length || chans.includes(m.channelId)) && (!sentiment || m.sentiment === sentiment) && (!tag || checks.hasTag(m.id, tag)) && (!ai || ai(m)) && when(m) && match(m));
+    const kinds = String(q.media || '').split(',').filter((x) => ['photo', 'video', 'text'].includes(x));
+    const media = kinds.length && kinds.length < 3 ? (m) => kinds.includes(mediaKind(m)) : null;
+    const out = items.filter((m) => (!media || media(m)) && (channel === null || m.channelId === channel) && (!chans.length || chans.includes(m.channelId)) && (!sentiment || m.sentiment === sentiment) && (!tag || checks.hasTag(m.id, tag)) && (!ai || ai(m)) && when(m) && match(m));
     const cmp = {
       newest: (a, b) => (b.publishedAt || '').localeCompare(a.publishedAt || ''),
       oldest: (a, b) => (a.publishedAt || '').localeCompare(b.publishedAt || ''),

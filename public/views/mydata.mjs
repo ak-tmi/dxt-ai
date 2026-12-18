@@ -408,7 +408,7 @@ export function MyData() {
     const ch = Number(u.get('channel')), chs = (u.get('channels') || '').split(',').map(Number).filter((n) => CHANNELS[n]);
     return { q: (u.get('q') || '').slice(0, 200), at: /^\d{4}-\d{2}-\d{2}$|^\d{1,2}$/.test(at) ? at : '', sentiment: ['positive', 'neutral', 'negative'].includes(sn) ? sn : 'all',
       channel: CHANNELS[ch] ? ch : 'all', channels: chs, scope: ['authors', 'mentions', 'tags'].includes(u.get('scope')) ? u.get('scope') : 'all' }; }, []);
-  const [f, setF] = useState({ channel: fromUrl.channel, channels: fromUrl.channels, sentiment: fromUrl.sentiment, q: fromUrl.q, scope: fromUrl.scope, sort: 'newest', at: fromUrl.at, tag: '', ai: [] });
+  const [f, setF] = useState({ channel: fromUrl.channel, channels: fromUrl.channels, sentiment: fromUrl.sentiment, q: fromUrl.q, scope: fromUrl.scope, sort: 'newest', at: fromUrl.at, tag: '', ai: [], media: [] });
   const ownTags = useData('/api/checks/tags').data?.items || [];
   const [qDraft, setQDraft] = useState(fromUrl.q);
   const [sel, setSel] = useState([]);
@@ -434,7 +434,7 @@ export function MyData() {
   const [gen, setGen] = useState(false);
   const setView = (v) => { setViewRaw(v); pref.set('mydataView', v); setRailOpen(v === 'list'); railWas.current = null; setOpenId(null); history.replaceState(null, '', v === 'gallery' ? '/my-data?view=gallery' : '/my-data'); };
   const side = useSideCounts();
-  const params = qs({ campaigns: campaignIds, range, ...f, channels: f.channels, ai: f.ai.join(',') });
+  const params = qs({ campaigns: campaignIds, range, ...f, channels: f.channels, ai: f.ai.join(','), media: f.media.join(',') });
   const tagQ = f.scope === 'all' || f.scope === 'tags' ? f.q : '';
   const inf = useInfinite(params);
   const { loading, error } = inf;
@@ -496,9 +496,9 @@ export function MyData() {
   const totalAll = Object.values(counts).reduce((a, b) => a + b, 0);
   const rows = data?.mentions || [];
   const allSel = rows.length > 0 && rows.every((m) => sel.includes(m.id));
-  const expQs = qs({ campaigns: campaignIds, range, channel: f.channel, channels: f.channels, sentiment: f.sentiment, q: f.q, scope: f.scope, sort: f.sort, at: f.at, tag: f.tag, ai: f.ai.join(',') });
+  const expQs = qs({ campaigns: campaignIds, range, channel: f.channel, channels: f.channels, sentiment: f.sentiment, q: f.q, scope: f.scope, sort: f.sort, at: f.at, tag: f.tag, ai: f.ai.join(','), media: f.media.join(',') });
   const hrefs = { csv: `/api/export.csv?${expQs}`, xlsx: `/api/export.xlsx?${expQs}`, pdf: `/print/my-data?${expQs}` };
-  const active = [f.q, f.sentiment !== 'all', f.channels.length, f.channel !== 'all', campaignIds.length, f.at, f.tag, f.ai.length].filter(Boolean).length;
+  const active = [f.q, f.sentiment !== 'all', f.channels.length, f.channel !== 'all', campaignIds.length, f.at, f.tag, f.ai.length, f.media.length].filter(Boolean).length;
   // Sentiment of every mention that matches the filters (counted on the server), not only the loaded rows.
   const pageSent = data?.sentimentCounts || { positive: 0, neutral: 0, negative: 0, unscored: 0 };
   const rangeLbl = { today: 'Mentions today', '7d': 'Mentions, last 7 days', '30d': 'Mentions, last 30 days', '60d': 'Mentions, last 60 days', '90d': 'Mentions, last 90 days' }[range];
@@ -549,7 +549,7 @@ export function MyData() {
         <svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="color: var(--accent-text)"><path d="M3 5h18l-7 8v6l-4-2v-4z"/></svg>
         <h2 style="margin: 0; font-family: var(--font-d); font-weight: 700; font-size: 17px; letter-spacing: -0.02em">Filter</h2>
         ${active ? html`<span style="padding: 2px 8px; border-radius: 999px; background: var(--cta-soft); font-size: 11px; font-weight: 700; color: var(--accent-text); white-space: nowrap; flex: none">${active} active</span>` : null}
-        <button type="button" onClick=${() => { setQDraft(''); setCampaignIds([]); setF({ channel: 'all', channels: [], sentiment: 'all', q: '', scope: 'all', sort: 'newest', at: '', tag: '', ai: [] }); }} style="margin-left: auto; background: transparent; border: 0; color: var(--accent-text); font-size: 13px; font-weight: 600; padding: 6px">Reset</button>
+        <button type="button" onClick=${() => { setQDraft(''); setCampaignIds([]); setF({ channel: 'all', channels: [], sentiment: 'all', q: '', scope: 'all', sort: 'newest', at: '', tag: '', ai: [], media: [] }); }} style="margin-left: auto; background: transparent; border: 0; color: var(--accent-text); font-size: 13px; font-weight: 600; padding: 6px">Reset</button>
         <button type="button" aria-label="Collapse filters" title="Collapse filters" onClick=${() => setRailOpen(false)} style="background: transparent; border: 0; color: var(--muted); padding: 6px; display: inline-flex"><svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="18" rx="3"/><path d="M9 3v18M15 9l-2 3 2 3"/></svg></button>
       </div>
 
@@ -598,11 +598,17 @@ export function MyData() {
         </div>`)}
       </${RailSection}>
 
-      <${RailSection} id="categorization" title="Categorization" defaultOpen=${true} extra=${f.sentiment !== 'all' ? html`<span style="padding: 2px 8px; border-radius: 999px; background: var(--cta-soft); color: var(--accent-text); font-size: 11px; font-weight: 700">${t[f.sentiment]}</span>` : null}>
+      <${RailSection} id="categorization" title="Categorization" defaultOpen=${true} extra=${f.sentiment !== 'all' || f.media.length ? html`<span style="padding: 2px 8px; border-radius: 999px; background: var(--cta-soft); color: var(--accent-text); font-size: 11px; font-weight: 700">${[f.sentiment !== 'all' ? t[f.sentiment] : '', f.media.length ? `${f.media.length} media` : ''].filter(Boolean).join(' · ')}</span>` : null}>
         <div role="group" aria-label=${t.sentiment}>
           <div style="font-size: 12px; color: var(--muted); margin-bottom: 6px">${t.sentiment}</div>
           <div style="display: flex; flex-wrap: wrap; gap: 6px">
             ${[['positive', 'var(--pos-text)'], ['negative', 'var(--neg-text)'], ['neutral', 'var(--neu-text)']].map(([k, c]) => html`<button type="button" aria-pressed=${f.sentiment === k} onClick=${() => set({ sentiment: f.sentiment === k ? 'all' : k })} style=${`height: 30px; padding: 0 12px; border-radius: 999px; border: 1px solid ${f.sentiment === k ? c : 'var(--border)'}; background: ${f.sentiment === k ? SENT_TONE[k][0] : 'transparent'}; color: ${c}; font-size: 12px; font-weight: 600`}>${t[k]}</button>`)}
+          </div>
+        </div>
+        <div role="group" aria-label="Media type">
+          <div style="font-size: 12px; color: var(--muted); margin: 12px 0 6px">Media type</div>
+          <div style="display: flex; flex-wrap: wrap; gap: 6px">
+            ${[['photo', 'Photos'], ['video', 'Videos'], ['text', 'Text only']].map(([k, l]) => { const on = f.media.includes(k); return html`<button type="button" aria-pressed=${on} onClick=${() => set({ media: on ? f.media.filter((x) => x !== k) : [...f.media, k] })} style=${`height: 30px; padding: 0 12px; border-radius: 999px; border: 1px solid ${on ? 'var(--accent-text)' : 'var(--border)'}; background: ${on ? 'var(--cta-soft)' : 'transparent'}; color: ${on ? 'var(--accent-text)' : 'var(--muted)'}; font-size: 12px; font-weight: 600`}>${l}</button>`; })}
           </div>
         </div>
         ${ownTags.length ? html`<div role="group" aria-label="Your tags">

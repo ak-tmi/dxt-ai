@@ -111,6 +111,21 @@ test('My Data: sentiment counts cover every matching mention, not just the page'
   assert.equal(neg.sentimentCounts.negative, neg.total);
 });
 
+test('media type filter: photos, videos and text only split every post once, and pick by kind', async () => {
+  const all = (await get('/api/mentions?range=7d&size=500')).j;
+  const kind = (m) => (m.media?.video || m.type === 'video' ? 'video' : m.image || m.media?.images?.length ? 'photo' : 'text');
+  const n = {};
+  for (const k of ['photo', 'video', 'text']) {
+    const r = (await get(`/api/mentions?range=7d&size=500&media=${k}`)).j;
+    n[k] = r.total;
+    assert.ok(r.mentions.every((m) => kind(m) === k), `${k}: every post is of that kind`);
+  }
+  assert.equal(n.photo + n.video + n.text, all.total, 'the three add up to all posts');
+  assert.equal((await get('/api/mentions?range=7d&size=1&media=photo,video')).j.total, n.photo + n.video, 'two kinds: either');
+  assert.equal((await get('/api/mentions?range=7d&size=1&media=photo,video,text')).j.total, all.total, 'all three: no filter');
+  assert.equal((await get('/api/mentions?range=7d&size=1&media=bogus')).j.total, all.total, 'unknown kinds are ignored');
+});
+
 test('XLS export: a valid workbook with one row per visible mention', async () => {
   const zlib = await import('node:zlib');
   const r = await fetch(base + '/api/export.xlsx?range=7d&channel=3');
