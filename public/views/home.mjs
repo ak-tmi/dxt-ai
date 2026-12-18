@@ -200,7 +200,7 @@ function SummaryCards({ campaignIds, range, o, ready }) {
 }
 
 export function Home() {
-  const { t, tz, lang, campaignIds, range, status, notify } = useApp();
+  const { t, tz, lang, campaignIds, range, status } = useApp();
   // A Google user is greeted by first name ("Good evening, Amien").
   const prof = useData('/api/session').data?.profile;
   const first = prof?.given || prof?.name?.split(/\s+/)[0] || null;
@@ -223,7 +223,6 @@ export function Home() {
         <h1 style="margin: 2px 0 0; font-family: var(--font-d); font-weight: 800; font-size: 36px; letter-spacing: -0.025em; line-height: 1.15">${greet}${first ? `, ${first}` : ''}</h1>
       </div>
       <div style="display: flex; flex-wrap: wrap; gap: 10px">
-        <button type="button" onClick=${() => notify({ msg: 'Custom dashboards are not in this prototype yet.' })} style="height: 44px; padding: 0 18px; border-radius: 999px; border: 1px dashed var(--border); background: transparent; color: var(--text); font-size: 14px; font-weight: 600">+ ${t.newDash}</button>
         <a href=${csv} download style="height: 44px; padding: 0 20px; border-radius: 999px; border: 0; background: var(--cta); color: var(--on-cta); font-size: 14px; font-weight: 600; display: inline-flex; align-items: center; gap: 8px">
           <svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><path d="m7 10 5 5 5-5"/><path d="M12 15V3"/></svg>
           Export
