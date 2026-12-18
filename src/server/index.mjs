@@ -39,7 +39,7 @@ const VENDOR = {
   '/vendor/d3-cloud.mjs': 'node_modules/d3-cloud/build/d3-cloud.js',
 };
 const TYPES = { '.html': 'text/html; charset=utf-8', '.mjs': 'text/javascript; charset=utf-8', '.js': 'text/javascript; charset=utf-8',
-  '.css': 'text/css; charset=utf-8', '.svg': 'image/svg+xml', '.png': 'image/png', '.ico': 'image/x-icon', '.json': 'application/json' };
+  '.css': 'text/css; charset=utf-8', '.svg': 'image/svg+xml', '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.webp': 'image/webp', '.ico': 'image/x-icon', '.json': 'application/json' };
 
 export async function createServer({ env = appEnv(ROOT), secrets: injected, storeFile, saveSecrets: save } = {}) {
   const config = loadConfig(env);
