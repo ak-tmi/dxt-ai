@@ -77,11 +77,9 @@ export function Login({ session, onSignedIn }) {
     </section>
     <section class="login-side">
       <div class="login-box">
-        <img class="login-logo" src="/dxt360-logo.svg" alt="DXT360" />
-        <div><h1 id="login-h">Sign in</h1>${session.accountName ? html`<p class="login-account">to ${session.accountName}</p>` : null}</div>
+        <h1 id="login-h">Sign in</h1>
         ${signedOut && !error ? html`<p role="status" class="login-note">You are signed out.</p>` : null}
         ${g ? html`<a class="btn login-google" href="/api/auth/google" onClick=${() => setBusy(true)}>${GLOGO}<span>Sign in with Google</span></a>
-          <p class="login-google-note">Work accounts on ${orList(g.domains)}</p>
           ${error && !username ? html`<p role="alert" class="login-error" key=${error.at}>${error.text}</p>` : null}
           ${useForm ? html`<div class="login-or"><span>or with a username</span></div>`
             : html`<button type="button" class="login-alt" onClick=${() => { setUseForm(true); setError(null); }}>Sign in with a username instead</button>`}` : null}
