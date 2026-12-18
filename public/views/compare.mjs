@@ -62,7 +62,7 @@ function Overlay({ trend, pick, metric, name }) {
 }
 
 export function Comparison() {
-  const { tz, campaignIds, range, campaigns } = useApp();
+  const { campaignIds, range, campaigns } = useApp();
   const [tab, setTab] = useState('overall');
   const [focus, setFocus] = useState('all');
   const r = ['today', '7d', '30d'].includes(range) ? range : 'today';
@@ -71,9 +71,7 @@ export function Comparison() {
   if (error) return html`${head}<${ErrorBox} error=${error} onRetry=${reload} />`;
   if (!data) return html`${head}<${FilterBar} /><${Loading} />`;
 
-  const { rows, trend, totals, periods } = data;
-  const fmtDay = (iso) => new Intl.DateTimeFormat('en-GB', { timeZone: tz, day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }).format(new Date(iso));
-  const span = `${fmtDay(periods.cur.from)} – ${fmtDay(periods.cur.to)}  vs  ${fmtDay(periods.prev.from)} – ${fmtDay(periods.prev.to)}`;
+  const { rows, trend, totals } = data;
   const shown = rows.filter((x) => x.cur.mentions || x.prev.mentions);
   const pick = focus === 'all' ? trend.total : trend.byCampaign.find((x) => String(x.id) === String(focus)) || trend.total;
   const METRIC = {
@@ -88,7 +86,6 @@ export function Comparison() {
   return html`${head}
   <${FilterBar} />
   ${data.meta && !data.meta.complete ? html`<${DataNote} meta=${data.meta} onPoll=${reload} />` : null}
-  <p style="margin: 0; font-size: 12px; color: var(--muted)">${span} (${tz === 'Asia/Jakarta' ? 'WIB' : tz}). The previous period stops at the same point as now, so both cover the same length of time.</p>
   ${!shown.length ? html`<${Empty} title="Nothing to compare yet" body="No mentions for these campaigns in either period." />` : html`
   <${Readout} page="comparison" range=${r} />
   <div role="tablist" aria-label="Compare by" class="glass" style="display: inline-flex; flex-wrap: wrap; align-self: flex-start; padding: 4px; border-radius: 999px; gap: 2px">
