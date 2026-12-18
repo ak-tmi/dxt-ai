@@ -121,7 +121,7 @@ test('making a deck: an unfinished AI answer is tried again, then nothing is sav
   const ok = fakeAi(); ai.complete = ok.complete; const out = await d.generate({ own: { name: 'Acme', posts: w.own }, rivals: [], range: '7d', languageName: 'English', typeOf: () => ({ type: 'person' }), record: () => {} });
   assert.deepEqual(ok.calls, ['copy', 'review', 'links']); assert.equal(out.body.facts.issues[0].mentions, 9);
   const said = Object.values(out.body.copy.summary).join(' ');
-  assert.ok(out.body.links.every((l) => said.includes(l.text) && /^http:\/\/localhost:\d+\/my-data\?q=midnightsale&range=7d$/.test(l.href)), 'only phrases in the summary link, to My Data for the period');
+  assert.ok(out.body.links.every((l) => said.includes(l.text) && /^http:\/\/localhost:\d+\/my-data\?q=midnightsale&sort=engagement&range=7d$/.test(l.href)), 'only phrases in the summary link, to My Data for the period');
   assert.ok(!out.body.links.some((l) => l.text === 'not in the summary'));
   ok.calls.length = 0; await d.generate({ own: { name: 'Acme', posts: w.own }, rivals: [], range: '7d', languageName: 'English', typeOf: () => ({ type: 'person' }), record: () => {} });
   assert.deepEqual(ok.calls, ['copy', 'review', 'links'], 'a second report of the period reads nothing again');

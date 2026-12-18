@@ -407,8 +407,9 @@ export function MyData() {
   const fromUrl = useMemo(() => { const u = new URLSearchParams(location.search); const at = u.get('at') || '', sn = u.get('sentiment');
     const ch = Number(u.get('channel')), chs = (u.get('channels') || '').split(',').map(Number).filter((n) => CHANNELS[n]);
     return { q: (u.get('q') || '').slice(0, 200), at: /^\d{4}-\d{2}-\d{2}$|^\d{1,2}$/.test(at) ? at : '', sentiment: ['positive', 'neutral', 'negative'].includes(sn) ? sn : 'all',
-      channel: CHANNELS[ch] ? ch : 'all', channels: chs, scope: ['authors', 'mentions', 'tags'].includes(u.get('scope')) ? u.get('scope') : 'all' }; }, []);
-  const [f, setF] = useState({ channel: fromUrl.channel, channels: fromUrl.channels, sentiment: fromUrl.sentiment, q: fromUrl.q, scope: fromUrl.scope, sort: 'newest', at: fromUrl.at, tag: '', ai: [], media: [] });
+      channel: CHANNELS[ch] ? ch : 'all', channels: chs, scope: ['authors', 'mentions', 'tags'].includes(u.get('scope')) ? u.get('scope') : 'all',
+      sort: ['newest', 'oldest', 'reach', 'engagement'].includes(u.get('sort')) ? u.get('sort') : 'newest' }; }, []);
+  const [f, setF] = useState({ channel: fromUrl.channel, channels: fromUrl.channels, sentiment: fromUrl.sentiment, q: fromUrl.q, scope: fromUrl.scope, sort: fromUrl.sort, at: fromUrl.at, tag: '', ai: [], media: [] });
   const ownTags = useData('/api/checks/tags').data?.items || [];
   const [qDraft, setQDraft] = useState(fromUrl.q);
   // A link from a report carries its period (?range=); the page then shows that period.

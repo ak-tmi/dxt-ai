@@ -172,7 +172,7 @@ export function parseLinks(list, said) {
     sentiment: ['negative', 'positive'].includes(l?.sentiment) ? l.sentiment : null,
   })).filter((l) => l.text.length >= 3 && l.terms.length && said.includes(l.text)).slice(0, 4);
 }
-export const linkQuery = (l) => ({ q: l.terms.map((x) => (/\s/.test(x) ? `"${x}"` : x)).join(' '), ...(l.sentiment ? { sentiment: l.sentiment } : {}) });
+export const linkQuery = (l) => ({ q: l.terms.map((x) => (/\s/.test(x) ? `"${x}"` : x)).join(' '), ...(l.sentiment ? { sentiment: l.sentiment } : {}), sort: 'engagement' });
 // For text already written (a report's summary): pick the key phrases and their search words from the posts.
 export function linkPrompt({ texts, posts }) {
   return [

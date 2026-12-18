@@ -358,7 +358,7 @@ export function linkedText(text, links = [], used = new Set()) {
   for (const h of hits) {
     out.push(t.slice(i, h.at));
     const q = h.l.terms.map((x) => (/\s/.test(x) ? `"${x}"` : x)).join(' ');
-    out.push(html`<a class="readout-link" href=${`/my-data?${qs({ q, ...(h.l.sentiment ? { sentiment: h.l.sentiment } : {}) })}`} title=${`See the posts in My Data: ${h.l.terms.join(', ')}${h.l.sentiment ? ` (${h.l.sentiment})` : ''}`}>${t.slice(h.at, h.end)}</a>`);
+    out.push(html`<a class="readout-link" href=${`/my-data?${qs({ q, ...(h.l.sentiment ? { sentiment: h.l.sentiment } : {}), sort: 'engagement' })}`} title=${`See the posts in My Data: ${h.l.terms.join(', ')}${h.l.sentiment ? ` (${h.l.sentiment})` : ''}`}>${t.slice(h.at, h.end)}</a>`);
     i = h.end;
   }
   out.push(t.slice(i));
