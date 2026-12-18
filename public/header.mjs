@@ -55,7 +55,7 @@ function useDashboards() {
 function SignOut({ style, tile }) {
   const s = useData('/api/session');
   if (!s.data?.loginEnabled) return null;
-  const out = async () => { try { await api('/api/logout', { method: 'POST', body: {} }); } finally { dispatchEvent(new Event('signed-out')); } };
+  const out = async () => { try { await api('/api/logout', { method: 'POST', body: {} }); sessionStorage.setItem('dx-signed-out', '1'); } finally { dispatchEvent(new Event('signed-out')); } };
   return html`<button type="button" style=${style} onClick=${out}><span style=${tile}>${svg(html`<path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4M16 17l5-5-5-5M21 12H9"/>`)}</span><span style="flex: 1">Sign out${s.data.user ? ` (${s.data.profile?.name || s.data.user}${s.data.role === 'admin' ? ', admin' : ''})` : ''}</span></button>`;
 }
 
