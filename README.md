@@ -511,6 +511,9 @@ deploys started by hand). It deploys nothing by itself: create it from the Rende
   answers the platform's health check without the host check, access key or sign-in and reveals nothing.
 - **Sizing, measured locally (18 Dec 2026):** about 760 MB of memory and a 2.8 GB database for 357,000 mentions (the
   full 95 days kept).
+- **Moving local data to Render:** take a consistent copy (`sqlite3 data/app.db ".backup app.db"`), upload it to
+  `/var/data/import/app.db` (scp over the service's SSH), then restart or deploy. At start the app checks the copy
+  and puts it in place (`src/server/dbimport.mjs`); the database it replaces is kept as `app.db.replaced-<time>`.
 - **Limits:** behind Render's proxy all visitors share the rate limits (`REQUEST_RATE_PER_MIN` is 1,500 there); settings made locally are in the local
   database and are not in the repo. The notes at the end of `render.yaml` list these.
 

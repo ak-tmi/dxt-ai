@@ -10,6 +10,7 @@ import { createDxtClient } from './dxt360.mjs';
 import { createOpenRouter } from './openrouter.mjs';
 import { createCache } from './cache.mjs';
 import { openStore } from './store.mjs';
+import { adoptImport } from './dbimport.mjs';
 import { createApi } from './routes.mjs';
 import { createSync } from './sync.mjs';
 import { createWebhooks } from './webhooks.mjs';
@@ -124,6 +125,8 @@ export async function createServer({ env = appEnv(ROOT), secrets: injected, stor
     });
   }
 
+  // A database copied in from elsewhere (see dbimport.mjs) is put in place before it is opened.
+  if (!storeFile) adoptImport(DATA_DIR, log);
   cur = build();
 
   // index.html: the inline import map is allowed by hash, nothing else inline can run.
