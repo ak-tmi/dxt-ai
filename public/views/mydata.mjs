@@ -411,6 +411,8 @@ export function MyData() {
   const [f, setF] = useState({ channel: fromUrl.channel, channels: fromUrl.channels, sentiment: fromUrl.sentiment, q: fromUrl.q, scope: fromUrl.scope, sort: 'newest', at: fromUrl.at, tag: '', ai: [], media: [] });
   const ownTags = useData('/api/checks/tags').data?.items || [];
   const [qDraft, setQDraft] = useState(fromUrl.q);
+  // A link from a report carries its period (?range=); the page then shows that period.
+  useEffect(() => { const r = new URLSearchParams(location.search).get('range'); if (['today', '7d', '30d'].includes(r) && r !== range) setRange(r); }, []);
   const [sel, setSel] = useState([]);
   const [exFor, setExFor] = useState(null);
   const [sentFor, setSentFor] = useState(null);

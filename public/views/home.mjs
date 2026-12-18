@@ -11,7 +11,6 @@ const GREET = {
   MY: ['Selamat pagi', 'Selamat petang', 'Selamat malam'],
   TH: ['สวัสดีตอนเช้า', 'สวัสดีตอนบ่าย', 'สวัสดีตอนเย็น'],
 };
-const RANGE_TEXT = { today: "today's", '7d': "the last 7 days'", '30d': "the last 30 days'" };
 const sparkIcon = html`<svg aria-hidden="true" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="color: var(--accent-text)"><path d="M12 3l1.9 5.1L19 10l-5.1 1.9L12 17l-1.9-5.1L5 10l5.1-1.9z"/><path d="M19 15v4M17 17h4"/></svg>`;
 
 const hourIn = (tz) => Number(new Intl.DateTimeFormat('en-GB', { timeZone: tz, hour: '2-digit', hourCycle: 'h23' }).format(new Date()));
@@ -153,14 +152,13 @@ function SummaryCards({ campaignIds, range, o, ready }) {
   };
   useEffect(() => { if (aiOn && ready && o.total > 0) run(); }, [campaignIds.join(','), range, lang, ready, aiOn]);
   const sc = o.sentiment;
-  const today = new Intl.DateTimeFormat('en-GB', { timeZone: tz, day: 'numeric', month: 'short', year: 'numeric' }).format(new Date());
   const qList = s.data?.questions?.length ? s.data.questions.map(summaryText) : t.sugg;
   const chip = (dot, text) => html`<span style="display: inline-flex; align-items: center; gap: 6px; padding: 4px 12px; border-radius: 999px; background: var(--chip); font-size: 13px"><span aria-hidden="true" style=${`width: 8px; height: 8px; border-radius: 999px; background: ${dot}`}></span>${text}</span>`;
 
   return html`<div style="display: flex; flex-wrap: wrap; gap: 14px; align-items: stretch">
     <section class="glass" style="flex: 2 1 560px; min-width: 0; border-radius: 22px; padding: 20px; box-sizing: border-box; background: var(--hero); display: flex; flex-direction: column; gap: 12px">
       <div style="display: flex; flex-wrap: wrap; align-items: center; gap: 8px; font-size: 13px; color: var(--muted)">
-        ${sparkIcon}<span>${t.summary} · ${today} · ${s.data?.basis ? `from ${fmtN(s.data.basis.total)} mentions` : `from ${RANGE_TEXT[range]} ${fmtN(o.total)} mentions`}${s.data?.savedAt ? ` · ${s.data.saved ? 'saved' : 'written'} ${new Intl.DateTimeFormat('en-GB', { timeZone: tz, hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }).format(new Date(s.data.savedAt))}` : ''}</span>
+        ${sparkIcon}
         ${s.data ? html`<button type="button" class="icon-btn" aria-label="Regenerate summary" title="Regenerate summary" onClick=${() => run(true)} style="margin-left: auto"><svg aria-hidden="true" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 1 1-3-6.7L21 8M21 3v5h-5"/></svg></button>` : null}
       </div>
       ${!aiOn ? html`<p style="margin: 0; font-size: 15px; line-height: 1.65; color: var(--muted)">Add an AI key with <code>npm run setup</code> to get an AI summary of this period.</p>`

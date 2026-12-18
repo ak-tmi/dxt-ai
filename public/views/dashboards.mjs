@@ -337,8 +337,36 @@ function AddWidget({ onAdd }) {
 // what it is for. Written when the dashboard opens (and saved, so opening it again costs nothing). While widgets are
 // being added or removed it does not rewrite itself on every change: it offers to update instead.
 const SPARK = html`<svg aria-hidden="true" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="color: var(--accent-text)"><path d="M12 3l1.9 5.1L19 10l-5.1 1.9L12 17l-1.9-5.1L5 10l5.1-1.9z"/><path d="M19 15v4M17 17h4"/></svg>`;
+// A readout sentence with its key phrases linked to My Data, filtered to the posts behind them (search words and,
+// when given, a sentiment; the period and campaigns follow the page). Each phrase is linked once, where it first appears.
+export function linkedText(text, links = [], used = new Set()) {
+  const t = summaryText(text || '');
+  const hits = [];
+  for (const l of links) {
+    // Readouts saved before short words were refused: a short Latin word ("vs") would find nearly every post.
+    const terms = (l.terms || []).filter((x) => x.replace(/\s/g, '').length >= 3 || /[^\p{Script=Latin}\p{N}\s.'-]/u.test(x));
+    if (used.has(l.text) || !terms.length) continue;
+    const at = t.indexOf(summaryText(l.text));
+    if (at < 0 || hits.some((h) => at < h.end && at + l.text.length > h.at)) continue;
+    used.add(l.text);
+    hits.push({ at, end: at + summaryText(l.text).length, l: { ...l, terms } });
+  }
+  if (!hits.length) return t;
+  hits.sort((a, b) => a.at - b.at);
+  const out = [];
+  let i = 0;
+  for (const h of hits) {
+    out.push(t.slice(i, h.at));
+    const q = h.l.terms.map((x) => (/\s/.test(x) ? `"${x}"` : x)).join(' ');
+    out.push(html`<a class="readout-link" href=${`/my-data?${qs({ q, ...(h.l.sentiment ? { sentiment: h.l.sentiment } : {}) })}`} title=${`See the posts in My Data: ${h.l.terms.join(', ')}${h.l.sentiment ? ` (${h.l.sentiment})` : ''}`}>${t.slice(h.at, h.end)}</a>`);
+    i = h.end;
+  }
+  out.push(t.slice(i));
+  return out;
+}
+
 export function Readout({ page = 'custom', id = null, spec = null, range, auto = true, total = null }) {
-  const { lang, campaignIds, status, tz } = useApp();
+  const { lang, campaignIds, status } = useApp();
   const aiOn = status?.openrouter?.configured;
   const [s, set] = useState({ loading: false, data: null, error: null });
   const widgets = spec ? JSON.stringify(spec.widgets.map((w) => [w.type, w.params])) : '';
@@ -346,16 +374,15 @@ export function Readout({ page = 'custom', id = null, spec = null, range, auto =
   const key = JSON.stringify({ page, id, widgets, range, campaignIds, lang });
   const run = (mode) => {
     set((x) => ({ loading: mode !== 'peek', data: mode === 'peek' ? x.data : null, error: null, stale: false }));
-    api('/api/ai/readout', { method: 'POST', body: { page, id, spec: spec && { ...spec, range }, range, campaigns: campaignIds, lang, refresh: mode === 'refresh', peek: mode === 'peek' } })
+    api('/api/ai/readout', { method: 'POST', body: { page, id, spec: spec && { ...spec, range }, range, campaigns: campaignIds, lang, style: 'story', refresh: mode === 'refresh', peek: mode === 'peek' } })
       .then((data) => set(data.none ? (x) => ({ loading: false, data: x.data, error: null, stale: Boolean(x.data) || 'none' }) : { loading: false, data, error: null }))
       .catch((error) => set({ loading: false, data: null, error }));
   };
   useEffect(() => { if (aiOn) run(auto || widgets === first.current ? 'open' : 'peek'); }, [key, aiOn]);
-  const when = s.data?.savedAt ? new Intl.DateTimeFormat('en-GB', { timeZone: tz, day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }).format(new Date(s.data.savedAt)) : null;
   const regen = html`<button type="button" class="icon-btn" aria-label="Rewrite the AI readout" title="Rewrite the AI readout (uses AI credits)" onClick=${() => run('refresh')} style="margin-left: auto"><svg aria-hidden="true" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 1 1-3-6.7L21 8"/><path d="M21 3v5h-5"/></svg></button>`;
   return html`<section class="glass readout" aria-label="AI readout" style="border-radius: 20px; padding: 16px 18px; background: var(--hero); display: flex; flex-direction: column; gap: 8px">
     <div style="display: flex; align-items: center; gap: 8px; font-size: 12px; color: var(--muted)">
-      ${SPARK}<span>AI readout${s.data?.basis ? ` · from ${fmtN(s.data.basis.total)} mentions` : ''}${when ? ` · ${s.data.saved ? 'saved' : 'written'} ${when}` : ''}</span>
+      ${SPARK}
       ${s.data && !s.loading ? regen : null}
     </div>
     ${!aiOn ? html`<p style="margin: 0; font-size: 14px; color: var(--muted)">Add an AI key in Settings to get an AI readout of this dashboard.</p>`
@@ -364,8 +391,12 @@ export function Readout({ page = 'custom', id = null, spec = null, range, auto =
       : s.data?.empty ? html`<p style="margin: 0; font-size: 14px; color: var(--muted)">No mentions in this period, so there is nothing to read out yet.</p>`
       : s.data ? html`
         ${s.stale ? html`<p style="margin: 0; font-size: 12px; color: var(--muted)">The widgets have changed since this was written. <button type="button" class="link-btn" onClick=${() => run('open')}>Update the readout</button></p>` : null}
-        ${s.data.headline ? html`<h2 style="margin: 0; font-family: var(--font-d); font-weight: 800; font-size: 20px; letter-spacing: -0.02em; line-height: 1.3">${summaryText(s.data.headline)}</h2>` : null}
-        <p style="margin: 0; font-size: 14px; line-height: 1.6">${summaryText(s.data.summary)}</p>
+        ${(() => { const used = new Set(), L = s.data.links || [];
+          return html`
+          ${s.data.headline ? html`<h2 style="margin: 0; font-family: var(--font-d); font-weight: 800; font-size: 20px; letter-spacing: -0.02em; line-height: 1.3">${linkedText(s.data.headline, L, used)}</h2>` : null}
+          <p style="margin: 0; font-size: 14px; line-height: 1.6">${linkedText(s.data.story || s.data.summary, L, used)}</p>
+          ${s.data.why ? html`<p style="margin: 0; font-size: 14px; line-height: 1.6"><b>Why it matters.</b> ${linkedText(s.data.why, L, used)}</p>` : null}
+          ${s.data.watch?.length ? html`<div style="font-size: 14px; line-height: 1.6"><b>Worth watching</b><ul style="margin: 2px 0 0; padding-left: 18px">${s.data.watch.map((w) => html`<li>${linkedText(w, L, used)}</li>`)}</ul></div>` : null}`; })()}
         ${total != null && s.data.basis && total !== s.data.basis.total ? html`<p style="margin: 0; font-size: 12px; color: var(--muted)">Written from ${fmtN(s.data.basis.total)} mentions; the count is ${fmtN(total)} now. <button type="button" class="link-btn" onClick=${() => run('refresh')}>Rewrite</button></p>` : null}`
       : s.stale === 'none' ? html`<p style="margin: 0; font-size: 14px; color: var(--muted)">The readout is written from the widgets on this dashboard. <button type="button" class="link-btn" onClick=${() => run('open')}>Write the readout</button> (uses AI credits)</p>`
       : html`<${Loading} label="Reading this dashboard…" />`}

@@ -21,6 +21,7 @@ import { buildPptx } from './pptx.mjs';
 import { readTemplate } from './template.mjs';
 import { bindLook, applyLook, lookTheme, plainFrame, fullPictures, withTones, TONES, mainColor } from './look.mjs';
 import { createKit } from './kit.mjs';
+import { linkPrompt, parseLinks, linkQuery } from '../readout.mjs';
 import { compose, postsIn } from './pages.mjs';
 import { createReportEditor, stateOf, withState, standingRequest } from './edit.mjs';
 
@@ -227,6 +228,19 @@ export function createDecks({ store, ai, config, log = console, fetchImpl = glob
     }
     if (problems.length) log.warn?.(`[report] ${problems.length} lines replaced by plain ones: ${problems.map((p) => `${p.path} (${p.problem})`).join('; ')}`);
 
+    // The summary's key phrases link to My Data, filtered to the posts behind them, for the report's period.
+    let links = [];
+    try {
+      const said = Object.values(copy.summary || {}).filter((x) => typeof x === 'string' && x);
+      if (said.length) {
+        const eng = (m) => m.metrics?.engagement || 0, line = (m) => `[${m.sentiment}] ${`${m.title ? `${m.title} — ` : ''}${m.text || ''}`.replace(/\s+/g, ' ').slice(0, 200)}`;
+        const pick = [...new Set([...[...cur].sort((a, b) => eng(b) - eng(a)).slice(0, 40), ...cur.filter((m) => m.sentiment === 'negative').sort((a, b) => eng(b) - eng(a)).slice(0, 15)])];
+        const out = await ask(linkPrompt({ texts: said, posts: pick.map(line) }), 2000, 'links');
+        const base = (config.publicUrl || `http://localhost:${config.port}`).replace(/\/+$/, '');
+        links = parseLinks(out.json?.links, said.join(' ')).map((l) => ({ text: l.text, href: `${base}/my-data?${new URLSearchParams({ ...linkQuery(l), range })}` }));
+      }
+    } catch (e) { log.warn?.('[report] summary links were not added', e.message); }
+
     // Pictures: the cover, and the posts shown on a page. A page that can use any of several posts lists them all.
     const assets = {}, pictures = {}; if (look.logo) assets.logo = look.logo;
     const byId = new Map([...others.flatMap((r) => r.posts), ...posts].map((m) => [m.id, m]));
@@ -237,7 +251,7 @@ export function createDecks({ store, ai, config, log = console, fetchImpl = glob
     const filed = { themes: (plan?.themes || []).map((t) => t.name), issues: (plan?.issues || []).map((t) => t.name), posts: Object.fromEntries((plan?.read ? posts : []).map((m) => [m.id, [plan.read.theme.get(m.id) ?? null, plan.read.issue.get(m.id) ?? null]])), noise: (plan?.noise || []).map((n) => ({ brand: n.brand, ids: [...n.ids] })),
       ...(category ? { topics: category.topics.map((t) => t.name), topic: Object.fromEntries(category.topic) } : {}), ...(people.length ? { people } : {}) };
     assets.filed = { type: 'json', w: 0, h: 0, body: Buffer.from(JSON.stringify(filed)) };
-    let body = { v: 1, kind: id, facts, copy, theme: makeTheme({ name: look.name, color: look.color }), pictures, notes: problems, review: notes, ...(dress ? { look: dress.look } : {}) }, missing = []; if (dress) Object.assign(assets, dress.assets);
+    let body = { v: 1, kind: id, facts, copy, links, theme: makeTheme({ name: look.name, color: look.color }), pictures, notes: problems, review: notes, ...(dress ? { look: dress.look } : {}) }, missing = []; if (dress) Object.assign(assets, dress.assets);
     if (outline) { const out = await ownPages({ body, assets, outline, title: kind.title, languageName, record }); body = out.body; missing = out.missing; }
     const kept = await standingChanges({ body, assets, rules: standing, title: `${look.name} ${kind.title}, ${facts.period.label}`, covers: coverChoices(brand, posts, 20), languageName, record }); body = kept.body;
     return { body, assets, missing, standing: kept.done, renamed: kept.title, total: facts.own.cur.mentions, title: kind.title, model: second.model };

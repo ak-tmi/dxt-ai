@@ -19,7 +19,7 @@ import { registerPublicApi, ENDPOINTS, MAX_MESSAGES } from './publicapi.mjs';
 import { EVENTS as WEBHOOK_EVENTS, checkWebhookUrl } from './webhooks.mjs';
 import { createTranslator, TARGETS as TRANSLATE_TARGETS, MAX_CHARS as TRANSLATE_MAX_CHARS } from './translate.mjs';
 import { ENTITY_GROUPS, aggregateEntities, aggregateObjects } from './tagger.mjs';
-import { widgetFacts, compareFacts, entityFacts, unsupportedNumbers, dropSentences, readoutPrompt, parseReadout, READOUT_PURPOSE, READOUT_VERSION } from './readout.mjs';
+import { widgetFacts, compareFacts, entityFacts, postsFacts, previousFacts, unsupportedNumbers, dropSentences, readoutPrompt, parseReadout, storyPrompt, parseStory, checkPrompt, parseCheck, READOUT_PURPOSE, READOUT_VERSION } from './readout.mjs';
 import { RowError, MAX_ROWS } from './uploads.mjs';
 import { readTable, SheetError } from './sheets.mjs';
 import { WIDGETS, SCOPES, UNAVAILABLE, validateSpec, computeWidget, builderContext, dashboardTemplates, detectEvents, bucketSummary, detectSentimentEvents, sentimentDrivers, pointItems, pointContext } from './dashboards.mjs';
@@ -758,6 +758,7 @@ export function createApi({ models, checks, decks, config, dxt, ai, store, cache
   r.post('/api/ai/readout', async (req, res) => {
     const b = await readJson(req, 64 * 1024);
     const page = ['comparison', 'entities'].includes(b.page) ? b.page : 'custom';
+    const story = b.style === 'story';
     let spec = null;
     if (page === 'custom') {
       const saved = b.id ? store.getDashboard(String(b.id)) : null;
@@ -770,56 +771,100 @@ export function createApi({ models, checks, decks, config, dxt, ai, store, cache
     const items = visible(ds.items);
     const lang = v.lang(b.lang);
     const params = {
-      kind: 'readout', v: READOUT_VERSION, page, range, lang,
+      kind: 'readout', v: READOUT_VERSION, style: story ? 'story' : 'figures', page, range, lang,
       periodStart: zonedParts(new Date(rangeStart(range, config.tz) * 1000).toISOString(), config.tz).date,
       campaigns: ds.campaigns.map((x) => x.id).sort((a, x) => a - x),
       spec: spec ? { objective: spec.objective, background: spec.background, widgets: spec.widgets.map((w) => [w.type, w.params]) } : null,
     };
     const key = crypto.createHash('sha256').update(JSON.stringify(params)).digest('hex');
     const had = b.refresh ? null : store.getSummary(key);
-    if (had) return sendJson(res, 200, { ...had.body, saved: true, savedAt: had.createdAt });
-    if (b.peek) return sendJson(res, 200, { none: true });
+    if (had && !b.facts) { const { facts: _f, ...body } = had.body; return sendJson(res, 200, { ...body, saved: true, savedAt: had.createdAt }); }
+    if (b.peek && !b.facts) return sendJson(res, 200, { none: true });
     if (!items.length) return sendJson(res, 200, { empty: true });
-    const out = await cache.wrap(`readout:${key}:${b.refresh ? Date.now() : ''}`, async () => {
-      usage.guard();
+    // The fact sheet a readout is written from (no AI call): for checking a readout's claims against its data.
+    const build = async () => {
       let facts, title, purpose;
       if (page === 'custom') {
         const campaigns = (await campaignsWithRoles()).filter((c) => ds.campaigns.some((x) => x.id === c.id));
         const search = (term) => store.searchIds(ds.startTs, `"${term}"`, 'mentions');
-        facts = widgetFacts(spec.widgets.map((w) => computeWidget(w, items, { campaigns, range, tz: config.tz, search })));
+        const now = spec.widgets.map((w) => computeWidget(w, items, { campaigns, range, tz: config.tz, search }));
+        facts = widgetFacts(now, { story });
+        if (story) {
+          // The previous period of the same length, and what the posts said (own brand first when there is one).
+          const bounds = periodBounds(range, ds.startTs, Math.floor(Date.now() / 1000)), sel = new Set(params.campaigns);
+          const prev = visible(store.mentionsSince(bounds.prevStart)).filter((m) => { const t = m.publishedAt ? Math.floor(Date.parse(m.publishedAt) / 1000) : 0; return t >= bounds.prevStart && t < bounds.prevEnd && m.campaignIds.some((c) => sel.has(c)); });
+          const before = spec.widgets.map((w) => (['kpis', 'share_of_voice', 'sentiment_by_campaign', 'topic_tracker'].includes(w.type) ? computeWidget(w, prev, { campaigns, range, tz: config.tz, search: null }) : null));
+          const own = campaigns.find((c) => c.role === 'own');
+          facts = { widgets: facts, previous_period: previousFacts(now, before), posts: { about: own ? own.name : 'all campaigns', ...postsFacts(own ? items.filter((m) => m.campaignIds.includes(own.id)) : items) } };
+        }
         title = spec.title;
         purpose = [spec.objective, spec.background].filter(Boolean).join(' ') || `A dashboard titled "${spec.title}".`;
       } else if (page === 'comparison') {
         facts = compareFacts(await comparison({ range, campaigns: params.campaigns.join(',') }));
+        if (story) { const own = (await campaignsWithRoles()).find((c) => c.role === 'own' && params.campaigns.includes(c.id)); facts.posts = { about: own ? own.name : 'all campaigns', ...postsFacts(own ? items.filter((m) => m.campaignIds.includes(own.id)) : items, 3) }; }
         title = 'Comparison'; purpose = READOUT_PURPOSE.comparison;
       } else {
         facts = entityFacts(aggregateEntities(items, store.tags(), { limit: 15 }), ENTITY_GROUPS);
+        if (story) {
+          // The two most engaging posts naming each of the five most-named entities.
+          const tags = store.tags();
+          for (const e of facts.top.slice(0, 5)) {
+            const key = e.name.toLowerCase();
+            e.example_posts = postsFacts(items.filter((m) => tags.get(m.id)?.e?.some(([, n]) => n.toLowerCase() === key)), 2).most_engaging_overall;
+          }
+        }
         title = 'Entities'; purpose = READOUT_PURPOSE.entities;
         if (!facts.posts_tagged) throw new HttpError(409, 'No posts in this period have been tagged by AI yet, so there is nothing to read out');
       }
+      return { facts, title, purpose };
+    };
+    if (b.facts) return sendJson(res, 200, await build());
+    const out = await cache.wrap(`readout:${key}:${b.refresh ? Date.now() : ''}`, async () => {
+      usage.guard();
+      const { facts, title, purpose } = await build();
       const period = range === 'today' ? 'today' : `the last ${range.replace('d', '')} days`;
-      const messages = readoutPrompt({ title, purpose, period, facts, lang: langLine(b.lang) });
+      const messages = (story ? storyPrompt : readoutPrompt)({ title, purpose, period, facts, lang: langLine(b.lang) });
+      const parse = story ? parseStory : parseReadout;
+      const all = (g) => [g.headline, g.summary, g.story, g.why, ...(g.watch || [])].filter(Boolean).join(' ');
       const ask = async (msgs) => {
         const r2 = await ai.complete({ model: modelFor(b.lang), maxTokens: 1500, quick: config.quickAnswers, messages: msgs });
         await usage.record({ action: 'readout', label: `Dashboard AI readout · ${title}`, model: r2.model, usage: r2.usage });
         return { text: r2.text, model: r2.model };
       };
-      let r1 = await ask(messages), got = parseReadout(r1.text);
-      if (!got) { r1 = await ask(messages); got = parseReadout(r1.text); }
+      let r1 = await ask(messages), got = parse(r1.text);
+      if (!got) { r1 = await ask(messages); got = parse(r1.text); }
       if (!got) throw new HttpError(502, 'The AI readout came back unreadable; try again');
-      let bad = unsupportedNumbers(`${got.headline} ${got.summary}`, facts), retried = false;
+      let bad = unsupportedNumbers(all(got), facts), retried = false;
       if (bad.length) {
         retried = true;
         const again = await ask([...messages, { role: 'assistant', content: r1.text }, { role: 'user', content: `These figures are not in <facts>: ${bad.join(', ')}. Rewrite using only figures from <facts>. JSON only.` }]);
-        const g2 = parseReadout(again.text);
-        if (g2) { got = g2; r1 = again; bad = unsupportedNumbers(`${got.headline} ${got.summary}`, facts); }
+        const g2 = parse(again.text);
+        if (g2) { got = g2; r1 = again; bad = unsupportedNumbers(all(got), facts); }
       }
       const removed = bad.length;
-      if (removed) { got.summary = dropSentences(got.summary, bad); if (unsupportedNumbers(got.headline, facts).length) got.headline = ''; }
-      if (!got.summary) throw new HttpError(502, 'The AI readout used figures that are not in the data; try again');
+      if (removed) {
+        for (const k of ['summary', 'story', 'why']) if (got[k]) got[k] = dropSentences(got[k], bad);
+        if (got.watch) got.watch = got.watch.filter((x) => !unsupportedNumbers(x, facts).length);
+        if (unsupportedNumbers(got.headline, facts).length) got.headline = '';
+      }
+      // The claim check (story style): a second pass lists statements the facts do not support; when it finds any,
+      // the readout is rewritten once without them. The rewrite is kept only if its figures still pass.
+      let claims = 0;
+      if (story && got.story) {
+        const c = await ask(checkPrompt({ facts, readout: { headline: got.headline, story: got.story, why: got.why, watch: got.watch } }));
+        const flagged = parseCheck(c.text) || [];
+        claims = flagged.length;
+        if (claims) {
+          const fix = await ask([...messages, { role: 'assistant', content: JSON.stringify(got) }, { role: 'user', content: `A fact check found these statements are not supported by <facts>:\n${flagged.map((x) => `- "${x.text}": ${x.why}`).join('\n')}\nRewrite the readout so each one is removed or reworded to what <facts> supports. Keep the rest, and keep the links (each link's text must still appear word for word). JSON only.` }]);
+          const g3 = parse(fix.text);
+          if (g3 && !unsupportedNumbers(all(g3), facts).length) { got = g3; r1 = fix; } else log.warn('readout: the claim-check rewrite was not usable', { page, claims });
+        }
+      }
+      if (!(got.summary || got.story)) throw new HttpError(502, 'The AI readout used figures that are not in the data; try again');
       if (removed) log.warn('readout: dropped sentences with figures not in the data', { page, bad });
-      const body = { ...got, model: r1.model, generatedAt: new Date().toISOString(), basis: { total: items.length }, checked: { retried, removed } };
-      store.putSummary(key, 'readout', params, body);
+      const body = { ...got, model: r1.model, generatedAt: new Date().toISOString(), basis: { total: items.length }, checked: { retried, removed, claims } };
+      // The fact sheet is kept with the readout (not sent to the page), so what it was written from can be checked.
+      store.putSummary(key, 'readout', params, { ...body, facts });
       return body;
     }, 5_000);
     sendJson(res, 200, { ...out, saved: false, savedAt: out.generatedAt });

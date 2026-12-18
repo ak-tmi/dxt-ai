@@ -825,7 +825,7 @@ test('dashboard readout: written from the dashboard\'s figures, invented figures
   assert.match(r.headline, new RegExp(kpi.toLocaleString('en-US')), 'the headline carries the widget figure');
   assert.ok(!/98,765/.test(r.summary), 'the invented figure is dropped');
   assert.match(r.summary, /mostly neutral/);
-  assert.deepEqual(r.checked, { retried: true, removed: 1 });
+  assert.deepEqual(r.checked, { retried: true, removed: 1, claims: 0 });
   assert.equal(r.saved, false);
   const after = (await get('/api/usage')).j;
   assert.ok(after.spentUsd > before.spentUsd, 'both AI calls count against the credits');
@@ -837,6 +837,21 @@ test('dashboard readout: written from the dashboard\'s figures, invented figures
     assert.ok([200, 409].includes(x.status), `${page}: ${x.status}`);
   }
   assert.equal((await post('/api/ai/readout', { id: 'nope', range: '7d' })).status, 404);
+});
+
+test('story readout: the claim check rewrites an unsupported statement; only links to phrases in the text are kept', async () => {
+  const spec = { title: 'Story', range: '7d', widgets: [{ type: 'kpis', title: 'Headline numbers', why: '', width: 'full', params: { scope: 'all' } }] };
+  const n = (await get('/api/usage')).j;
+  const r = await (await post('/api/ai/readout', { spec, range: '7d', style: 'story' })).json();
+  assert.match(r.story, /mock topic/);
+  assert.ok(!/Every market loved it/.test(r.story), 'the flagged claim is rewritten away');
+  assert.equal(r.checked.claims, 1);
+  assert.deepEqual(r.links, [{ text: 'the mock topic', terms: ['mocktopic'], sentiment: 'positive' }], 'a link to a phrase not in the readout is dropped');
+  assert.ok(r.watch.length && r.why);
+  assert.ok(!('facts' in r), 'the fact sheet stays on the server');
+  assert.ok((await get('/api/usage')).j.spentUsd > n.spentUsd, 'writing, checking and rewriting count against the credits');
+  const f = await (await post('/api/ai/readout', { spec, range: '7d', style: 'story', facts: true })).json();
+  assert.ok(f.facts?.widgets && f.facts.previous_period, 'the facts alone, for checking, without an AI call');
 });
 
 test('dashboard tabs: each person\'s order is kept; only tab addresses are accepted', async () => {

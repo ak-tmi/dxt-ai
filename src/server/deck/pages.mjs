@@ -124,6 +124,19 @@ const CARDS = { campaign: 'content', competitive: 'content', social: 'posts', br
  * outline (page ids in order), own (added pages), labels, coverTitle, coverKey, color, cut (items taken off a list).
  * Returns the pages in order plus `drawable`, every page that could be shown.
  */
+function linkPara(p, links) {
+  if (p.runs || !p.text) return p;
+  const hits = [];
+  for (const l of links) { const at = p.text.indexOf(l.text); if (at >= 0 && !hits.some((h) => at < h.end && at + l.text.length > h.at)) hits.push({ at, end: at + l.text.length, href: l.href }); }
+  if (!hits.length) return p;
+  hits.sort((a, b) => a.at - b.at);
+  const runs = []; let i = 0;
+  for (const h of hits) { if (h.at > i) runs.push({ text: p.text.slice(i, h.at) }); runs.push({ text: p.text.slice(h.at, h.end), href: h.href, color: 'primary' }); i = h.end; }
+  if (i < p.text.length) runs.push({ text: p.text.slice(i) });
+  const { text, ...rest } = p;
+  return { ...rest, runs };
+}
+
 export function compose(b, assets, draw) {
   const kind = b.kind || 'campaign', theme = b.look ? lookTheme({ name: b.theme.name, look: b.look.look, color: b.color || b.look.color || null }) : b.color ? makeTheme({ name: b.theme.name, color: b.color }) : b.theme, alias = {};
   const facts = b.cut?.issues?.length && b.facts.issues ? { ...b.facts, issues: b.facts.issues.filter((i) => !b.cut.issues.includes(i.name)) } : b.facts;
@@ -132,6 +145,8 @@ export function compose(b, assets, draw) {
   const mine = { ...assets }; for (const [k, at] of Object.entries(alias)) { if (at && assets[at]) mine[k] = assets[at]; else delete mine[k]; }
   const d = draw({ facts, copy: b.copy, theme, assets: mine, pictures: b.pictures || {} }), slides = d.slides, overflow = d.overflow;
   for (const s of slides) for (const e of s.els) if (e.t === 'image' && alias[e.asset]) e.asset = alias[e.asset];
+  // Key phrases of the summary link to the posts behind them (a phrase the editor has since reworded is left plain).
+  if (b.links?.length) for (const sl of slides.filter((x) => x.id === 'summary')) for (const e of sl.els) if (e.t === 'text') e.paras = e.paras.map((p) => linkPara(p, b.links));
   const unit = kind === 'mainstream' ? 'Articles' : 'Mentions', foot = slides.find((s) => s.foot)?.foot || '';
   if (b.own?.length) {
     const kit = createKit({ theme, assets, foot });

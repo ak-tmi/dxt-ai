@@ -87,12 +87,13 @@ function fakeAi(over = {}) {
   const calls = [];
   return { calls, configured: () => true, async complete({ messages }) {
     const s = messages[0].content, u = messages[1].content, items = [...u.matchAll(/^\{"i":(\d+),.*$/gm)].map((m) => [Number(m[1]), m[0]]);
-    const kind = /sort social media and news/.test(s) ? 'plan' : /^You file/.test(s) ? 'read' : /^You check/.test(s) ? 'confirm' : /fact checker/.test(s) ? 'review' : /^You sort social/.test(s) ? 'noise' : 'copy'; calls.push(kind);
+    const kind = /sort social media and news/.test(s) ? 'plan' : /^You file/.test(s) ? 'read' : /^You check/.test(s) ? 'confirm' : /fact checker/.test(s) ? 'review' : /^You add links/.test(s) ? 'links' : /^You sort social/.test(s) ? 'noise' : 'copy'; calls.push(kind);
     if (over[kind]) return reply(over[kind](messages, items));
     if (kind === 'plan') return reply(PLAN);
     if (kind === 'read') return reply({ results: items.map(([i, t]) => ({ i, t: /league result 7/.test(t) ? 0 : /football|car fire on the toll road 9/.test(t) ? (/football/.test(t) ? 2 : 1) : /midnightsale/.test(t) ? 1 : 0, k: /car fire/.test(t) ? 1 : 0 })) });
     if (kind === 'confirm') return reply({ results: items.map(([i, t]) => ({ i, a: /road 3/.test(t) ? 'n' : 'y' })) });
     if (kind === 'noise') return reply({ results: items.map(([i, t]) => ({ i, a: /game city/.test(t) ? 'x' : 'b' })) });
+    if (kind === 'links') return reply({ links: [{ text: 'A giveaway filled', terms: ['midnightsale'], sentiment: 'any' }, { text: 'not in the summary', terms: ['x'] }] });
     if (kind === 'review') return reply({ fixes: { volume: { headline: 'A giveaway filled the week' } }, notes: ['one'] });
     const f = JSON.parse(u.slice(u.indexOf('{'), u.lastIndexOf('}') + 1));
     return reply({ cover: 'A giveaway filled the volume', summary: { headline: 'x', happened: 'x', worked: 'x', watch: 'x' }, volume: { headline: 'Wrong', note: 'x' }, themes: { headline: 'x', note: 'x' }, content: { headline: 'x', cards: f.topContent.slice(0, 4).map((p) => ({ id: p.id, title: 'x', why: 'x' })) }, channels: { headline: 'x', note: 'x' }, versus: { headline: 'x', note: 'x' }, tone: { headline: 'x', positive: 'x', negative: 'x' }, voices: { headline: 'x', note: 'x' }, issues: { headline: 'x', items: f.issues.map((i) => ({ name: i.name, level: 'Monitor', what: 'x', stance: 'x' })) }, actions: { headline: 'x', items: [1, 2, 3, 4].map(() => ({ do: 'x', why: 'x', measure: 'x' })) } });
@@ -107,7 +108,7 @@ test('making a deck: posts are read, small groups twice, shared names found, the
   const f = out.body.facts;
   assert.equal(f.issues[0].mentions, 9, 'the second reading took one out'); assert.equal(f.themes.find((x) => x.name === 'Football league').mentions, 30, 'and put one back that the first reading missed'); assert.equal(f.burst.mentions, 60);
   assert.deepEqual([f.noise[0].brand, f.noise[0].mentions], ['Rival', 5]); assert.equal(out.body.copy.volume.headline, 'A giveaway filled the week');
-  assert.deepEqual(used.map((x) => x[0]), ['themes', 'reading posts', 'copy', 'review']); assert.ok(used[1][1] > 0.01);
+  assert.deepEqual(used.map((x) => x[0]), ['themes', 'reading posts', 'copy', 'review', 'links']); assert.ok(used[1][1] > 0.01);
   const filed = JSON.parse(out.assets.filed.body); assert.equal(Object.values(filed.posts).filter((x) => x[1] === 0).length, 9);
 });
 
@@ -118,12 +119,15 @@ test('making a deck: an unfinished AI answer is tried again, then nothing is sav
   assert.equal(ai.calls.filter((x) => x === 'copy').length, 2);
   // The reading is kept: the next try starts at the writing step.
   const ok = fakeAi(); ai.complete = ok.complete; const out = await d.generate({ own: { name: 'Acme', posts: w.own }, rivals: [], range: '7d', languageName: 'English', typeOf: () => ({ type: 'person' }), record: () => {} });
-  assert.deepEqual(ok.calls, ['copy', 'review']); assert.equal(out.body.facts.issues[0].mentions, 9);
+  assert.deepEqual(ok.calls, ['copy', 'review', 'links']); assert.equal(out.body.facts.issues[0].mentions, 9);
+  const said = Object.values(out.body.copy.summary).join(' ');
+  assert.ok(out.body.links.every((l) => said.includes(l.text) && /^http:\/\/localhost:\d+\/my-data\?q=midnightsale&range=7d$/.test(l.href)), 'only phrases in the summary link, to My Data for the period');
+  assert.ok(!out.body.links.some((l) => l.text === 'not in the summary'));
   ok.calls.length = 0; await d.generate({ own: { name: 'Acme', posts: w.own }, rivals: [], range: '7d', languageName: 'English', typeOf: () => ({ type: 'person' }), record: () => {} });
-  assert.deepEqual(ok.calls, ['copy', 'review'], 'a second report of the period reads nothing again');
+  assert.deepEqual(ok.calls, ['copy', 'review', 'links'], 'a second report of the period reads nothing again');
   // A report of another period in between does not push the reading out; only the last four are kept.
   const go = (range, languageName = 'English') => d.generate({ own: { name: 'Acme', posts: w.own }, rivals: [], range, languageName, typeOf: () => ({ type: 'person' }), record: () => {} });
-  await go('30d'); ok.calls.length = 0; const again = await go('7d'); assert.deepEqual(ok.calls, ['copy', 'review'], 'still nothing to read for the first period'); assert.deepEqual(again.body.facts.themes.map((x) => x.mentions), out.body.facts.themes.map((x) => x.mentions));
+  await go('30d'); ok.calls.length = 0; const again = await go('7d'); assert.deepEqual(ok.calls, ['copy', 'review', 'links'], 'still nothing to read for the first period'); assert.deepEqual(again.body.facts.themes.map((x) => x.mentions), out.body.facts.themes.map((x) => x.mentions));
   for (const l of ['Thai', 'Malay', 'Indonesian', 'French']) await go('7d', l);
   assert.equal(JSON.parse(store.kvGet('deckReadingKept')).length, 4); ok.calls.length = 0; await go('7d'); assert.ok(ok.calls.includes('plan'), 'the oldest reading made room');
 });

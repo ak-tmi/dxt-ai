@@ -15,6 +15,7 @@ const RULES = (brand) => [
   'Headlines state the finding in one sentence, without a full stop, in sentence case. Plain words, active voice, no jargon, no hype, no em dashes.',
   'Actions: exactly 4, concrete enough to brief tomorrow, each following from a figure in <facts>. "do" starts with a verb. "measure" says which figure to watch in the next report, without a made-up target.',
   'Never admit fault, promise compensation, or say what the company is doing unless the posts report it.',
+  'Never mention AI, tagging, models, data processing or how the figures were produced ("posts AI has tagged", "the data shows"): write about the conversation itself, as an adviser would.',
 ];
 const ACTIONS = { do: [70, 'starts with a verb', true], why: [150, 'the evidence'], measure: [80, 'the figure to watch', true] };
 export const ACTION_LIMITS = Object.fromEntries(Object.entries(ACTIONS).map(([k, [max]]) => [`actions.items.*.${k}`, max]));

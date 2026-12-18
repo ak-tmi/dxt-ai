@@ -121,6 +121,22 @@ export function startMock(port = 5361) {
       const userTurns = (b.messages || []).filter((m) => m.role === 'user').length - 1; // minus the data message
       // Dashboard readout: quotes a real figure from the facts and one that is not there (98,765), so the server's
       // number check has something to send back and then drop.
+      // Story readout: a linked phrase that is in the text, one that is not (dropped), and one unsupported claim the
+      // fact checker below flags, so the rewrite runs.
+      const said = (o, u = { prompt_tokens: 900, completion_tokens: 80 }) => json(200, { model: b.model, usage: u, choices: [{ message: { content: JSON.stringify(o) } }] });
+      if (sys.includes('You brief a marketing or communications executive')) {
+        const again = b.messages.some((m) => m.role === 'user' && String(m.content).includes('A fact check found'));
+        return said({ headline: '[mock AI] The mock topic led the week', story: `People talked about the mock topic.${again ? '' : ' Every market loved it.'}`, why: 'It shapes how the brand is seen.', watch: ['Keep an eye on the mock topic.'],
+          links: [{ text: 'the mock topic', terms: ['mocktopic'], sentiment: 'positive' }, { text: 'not in the readout', terms: ['x1'] }] });
+      }
+      if (sys.includes('You are the fact checker of a short dashboard readout')) {
+        const r = String(b.messages[1]?.content || '');
+        return said({ unsupported: r.includes('Every market loved it') ? [{ text: 'Every market loved it.', why: 'no market figures' }] : [] }, { prompt_tokens: 700, completion_tokens: 20 });
+      }
+      if (sys.includes('You add links to a short executive summary')) {
+        const first = (String(b.messages[1]?.content || '').split('\n')[1] || '').split(' ').slice(0, 3).join(' ');
+        return said({ links: [{ text: first, terms: ['mocklink'], sentiment: 'negative' }] }, { prompt_tokens: 600, completion_tokens: 30 });
+      }
       if (sys.includes('You write the AI readout')) {
         const facts = String(b.messages[1]?.content || '');
         const n = (facts.match(/"(?:mentions|this_period|posts)":(\d+)/) || [])[1] || '0';
