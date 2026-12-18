@@ -55,6 +55,9 @@ function cursorTime(tok) {
 
 export function startMock(port = 5361) {
   const items = makeItems(), asked = [];
+  const billed = { requests: 0, prompt: 0, completion: 0, unmetered: 0 };
+  billed.by = {};
+  const meter = (u, what = '?') => { const k = billed.by[what] ||= { n: 0, p: 0, c: 0 }; k.n++; k.p += u.prompt_tokens || 0; k.c += u.completion_tokens || 0; billed.requests++; billed.prompt += u.prompt_tokens || 0; billed.completion += u.completion_tokens || 0; };
   const server = http.createServer(async (req, res) => {
     const url = new URL(req.url, 'http://mock');
     const json = (s, b) => { res.writeHead(s, { 'Content-Type': 'application/json' }); res.end(JSON.stringify(b)); };
@@ -102,6 +105,12 @@ export function startMock(port = 5361) {
       ] });
     }
     if (url.pathname === '/openrouter/chat/completions' && req.method === 'POST') {
+      // Every answered request is billed, as OpenRouter does: a reply without usage figures gets a default, and the
+      // tokens are added to server.billed so tests can check the app logged every one of them.
+      const json = (s, b) => {
+        if (s === 200 && b?.choices) { b.usage ||= { prompt_tokens: 100, completion_tokens: 10 }; meter(b.usage, String(JSON.parse(body || '{}').messages?.[0]?.content || '').slice(0, 50)); }
+        res.writeHead(s, { 'Content-Type': 'application/json' }); res.end(JSON.stringify(b));
+      };
       let body = '';
       for await (const c of req) body += c;
       try { asked.push(JSON.parse(body)); if (asked.length > 400) asked.shift(); } catch { /* answered below */ }
@@ -110,6 +119,13 @@ export function startMock(port = 5361) {
       const wantsJson = JSON.stringify(b.messages || []).includes('Reply with JSON only');
       const sys = String(b.messages?.[0]?.content || '');
       const userTurns = (b.messages || []).filter((m) => m.role === 'user').length - 1; // minus the data message
+      // Dashboard readout: quotes a real figure from the facts and one that is not there (98,765), so the server's
+      // number check has something to send back and then drop.
+      if (sys.includes('You write the AI readout')) {
+        const facts = String(b.messages[1]?.content || '');
+        const n = (facts.match(/"(?:mentions|this_period|posts)":(\d+)/) || [])[1] || '0';
+        return json(200, { model: b.model, usage: { prompt_tokens: 900, completion_tokens: 80 }, choices: [{ message: { content: JSON.stringify({ headline: `[mock AI] ${Number(n).toLocaleString('en-US')} mentions read`, summary: `The dashboard shows ${Number(n).toLocaleString('en-US')} mentions. A claim of 98,765 shares is invented. Sentiment is mostly neutral.` }) } }] });
+      }
       const dash = sys.includes('You design monitoring dashboards')
         ? (sys.includes('Interview mode') && userTurns < 2
           ? JSON.stringify({ type: 'question', question: '[mock AI] Who is this dashboard for?', suggestions: ['The PR team', 'Management'] })
@@ -206,6 +222,7 @@ export function startMock(port = 5361) {
       // Usage like OpenRouter's usage accounting: 1,200 prompt + 300 completion tokens at $3 / $15 per million.
       const usage = b.usage?.include ? { prompt_tokens: 1200, completion_tokens: 300, total_tokens: 1500, cost: 0.0081 } : undefined;
       if (!b.stream) return json(200, { model: b.model, choices: [{ message: { content }, finish_reason: 'stop' }], ...(usage ? { usage } : {}) });
+      if (usage) meter(usage, 'stream'); else billed.unmetered++;
       res.writeHead(200, { 'Content-Type': 'text/event-stream' });
       for (const word of reply.split(' ')) { res.write(`data: ${JSON.stringify({ choices: [{ delta: { content: word + ' ' } }] })}\n\n`); await new Promise((r) => setTimeout(r, 15)); }
       if (usage) res.write(`data: ${JSON.stringify({ model: b.model, choices: [], usage })}\n\n`);
@@ -214,6 +231,7 @@ export function startMock(port = 5361) {
     }
     json(404, { message: 'not found' });
   });
+  server.billed = billed; // tokens of every AI reply sent, for the check that the app logs all of them
   server.asked = asked; // the last requests to the AI, for tests
   server.items = items; // tests change the figures of a post here, as DXT360 does when it updates one
   return new Promise((resolve) => server.listen(port, '127.0.0.1', () => resolve(server)));

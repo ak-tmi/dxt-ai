@@ -6,7 +6,7 @@ import { fmtCredits } from '../../public/credits.mjs';
 
 const ACTION_LABELS = {
   summary: 'Home AI summary', influencers: 'Key Influencers read-out', chat: 'Agent answer',
-  report: 'Report', 'report-edit': 'Report change', 'mydata-report': 'My Data summary report', dashboard: 'Dashboard builder', peak: 'Peak summary',
+  report: 'Report', 'report-edit': 'Report change', 'mydata-report': 'My Data summary report', dashboard: 'Dashboard builder', readout: 'Dashboard AI readout', peak: 'Peak summary',
   video: 'Video audio analysis', sentiment: 'Sentiment analysis', noise: 'AI Noise', tagging: 'AI tagging', tags: 'Own tags', accounts: 'Account profiles', 'lemon8-sentiment': 'Lemon8 sentiment', 'video-auto': 'Automatic video summaries', 'video-digest': 'Video news digest', translate: 'Post translation',
 };
 const CHARS_PER_TOKEN = 4;

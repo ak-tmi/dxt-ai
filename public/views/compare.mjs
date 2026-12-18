@@ -3,6 +3,7 @@
 import { html, useApp, useData, qs, fmtN, fmtCompact, useState, useNarrow, CHANNELS, CHANNEL_COLOR, CHANNEL_ORDER } from '../lib.mjs';
 import { Loading, ErrorBox, Empty, CampTag, DataNote } from '../components.mjs';
 import { FilterBar, DashTabs } from '../header.mjs';
+import { Readout } from './dashboards.mjs';
 
 const H1 = 'margin: 0; font-family: var(--font-d); font-weight: 800; font-size: 36px; letter-spacing: -0.025em; line-height: 1.15';
 const CARD = 'border-radius: 20px; padding: 18px; min-width: 0; display: flex; flex-direction: column; gap: 14px';
@@ -89,6 +90,7 @@ export function Comparison() {
   ${data.meta && !data.meta.complete ? html`<${DataNote} meta=${data.meta} onPoll=${reload} />` : null}
   <p style="margin: 0; font-size: 12px; color: var(--muted)">${span} (${tz === 'Asia/Jakarta' ? 'WIB' : tz}). The previous period stops at the same point as now, so both cover the same length of time.</p>
   ${!shown.length ? html`<${Empty} title="Nothing to compare yet" body="No mentions for these campaigns in either period." />` : html`
+  <${Readout} page="comparison" range=${r} />
   <div role="tablist" aria-label="Compare by" class="glass" style="display: inline-flex; flex-wrap: wrap; align-self: flex-start; padding: 4px; border-radius: 999px; gap: 2px">
     ${TABS.map(([k, l]) => html`<button type="button" role="tab" aria-selected=${tab === k} onClick=${() => setTab(k)} style=${`height: 34px; padding: 0 16px; border-radius: 999px; border: 0; font-size: 13px; font-weight: ${tab === k ? 700 : 500}; background: ${tab === k ? 'var(--pill-bg)' : 'transparent'}; color: ${tab === k ? 'var(--pill-text)' : 'var(--muted)'}`}>${l}</button>`)}
   </div>

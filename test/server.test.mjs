@@ -815,6 +815,30 @@ test('loading older mentions: cancel and resume are same-origin writes and repor
   assert.equal(r.stopped, false); assert.equal(r.complete, true);
 });
 
+test('dashboard readout: written from the dashboard\'s figures, invented figures dropped, saved and reused', async () => {
+  const spec = { title: 'Crisis watch', objective: 'Spot negative coverage early.', background: 'For the PR team.', range: '7d', widgets: [{ type: 'kpis', title: 'Headline numbers', why: '', width: 'full', params: { scope: 'all' } }] };
+  const before = (await get('/api/usage')).j;
+  assert.deepEqual((await (await post('/api/ai/readout', { spec, range: '7d', peek: true })).json()), { none: true }, 'peek writes nothing');
+  const r = await (await post('/api/ai/readout', { spec, range: '7d' })).json();
+  const kpi = (await (await post('/api/dashboard-data', { spec, range: '7d' })).json()).widgets[0].data.mentions;
+  assert.ok(kpi > 0);
+  assert.match(r.headline, new RegExp(kpi.toLocaleString('en-US')), 'the headline carries the widget figure');
+  assert.ok(!/98,765/.test(r.summary), 'the invented figure is dropped');
+  assert.match(r.summary, /mostly neutral/);
+  assert.deepEqual(r.checked, { retried: true, removed: 1 });
+  assert.equal(r.saved, false);
+  const after = (await get('/api/usage')).j;
+  assert.ok(after.spentUsd > before.spentUsd, 'both AI calls count against the credits');
+  const again = await (await post('/api/ai/readout', { spec, range: '7d' })).json();
+  assert.equal(again.saved, true, 'opening the dashboard again reuses the saved readout');
+  assert.equal((await get('/api/usage')).j.spentUsd, after.spentUsd, 'reusing costs nothing');
+  for (const page of ['comparison', 'entities']) {
+    const x = await post('/api/ai/readout', { page, range: '7d' });
+    assert.ok([200, 409].includes(x.status), `${page}: ${x.status}`);
+  }
+  assert.equal((await post('/api/ai/readout', { id: 'nope', range: '7d' })).status, 404);
+});
+
 test('dashboard tabs: each person\'s order is kept; only tab addresses are accepted', async () => {
   assert.deepEqual((await get('/api/dashboards')).j.order, [], 'no order until one is set');
   const order = ['/dashboards/video-news', '/', '/dashboards/view?id=abc-123', '/dashboards/entities'];
@@ -1322,4 +1346,21 @@ test('request limit: the page files are not counted, data requests are', async (
     assert.ok(limited, 'data requests are still limited');
     assert.equal(await status('/app.mjs'), 200, 'and the page still loads');
   } finally { await a.close(); }
+});
+
+// Runs last: every AI reply the mock OpenRouter sent during this file (summaries, chat, reports, readouts, video,
+// translation, tagging, sentiment, account profiles…) must be in the AI credit log, token for token. A call that is
+// made but not recorded would never be deducted from the AI credits.
+test('AI credits: every OpenRouter reply in the whole suite is logged and deducted', async () => {
+  let tot;
+  for (let i = 0; i < 50; i++) { // background jobs may still be writing their last row
+    tot = app.store.usageSince(0).tot;
+    if (tot.p === mock.billed.prompt && tot.c === mock.billed.completion) break;
+    await new Promise((r) => setTimeout(r, 100));
+  }
+  if (process.env.AI_AUDIT) process.stderr.write(`AUDIT ${JSON.stringify({ billed: mock.billed.by, logged: app.store.usageSince(0).by })}\n`);
+  assert.ok(mock.billed.requests > 20, `the suite made AI calls (${mock.billed.requests})`);
+  assert.equal(mock.billed.unmetered, 0, 'every request asked OpenRouter for its usage figures');
+  assert.deepEqual({ prompt: tot.p, completion: tot.c }, { prompt: mock.billed.prompt, completion: mock.billed.completion }, 'tokens logged = tokens billed');
+  assert.ok(tot.cost > 0);
 });

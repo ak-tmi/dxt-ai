@@ -4,6 +4,7 @@
 import { html, fmtCredits, useApp, useData, qs, fmtN, fmtCompact, useState, useEffect, useRef, useNarrow } from '../lib.mjs';
 import { Loading, ErrorBox, Empty, DataNote, ENTITY_GROUP } from '../components.mjs';
 import { FilterBar, DashTabs } from '../header.mjs';
+import { Readout } from './dashboards.mjs';
 import { WordCloud } from './wordcloud.mjs';
 
 const H1 = 'margin: 0; font-family: var(--font-d); font-weight: 800; font-size: 36px; letter-spacing: -0.025em; line-height: 1.15';
@@ -83,6 +84,7 @@ export function Entities() {
   <${FilterBar} />
   ${d.meta && !d.meta.complete ? html`<${DataNote} meta=${d.meta} onPoll=${e.reload} />` : null}
   <${Coverage} c=${d.coverage} tagging=${d.tagging} range=${r} what="mentions" />
+  ${d.coverage.tagged ? html`<${Readout} page="entities" range=${r} />` : null}
 
   <section class="glass" aria-label="Named entities" style=${CARD}>
     <div style="display: flex; flex-wrap: wrap; align-items: center; gap: 10px">

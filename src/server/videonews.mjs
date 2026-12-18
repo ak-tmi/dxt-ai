@@ -53,7 +53,7 @@ export function createVideoNews({ store, video, ai, config, log, visible = (x) =
         if (!next) return;
         busy.add(next.ref.key);
         try {
-          await video.analyze(next.m, { lang: s.lang, langName: langName(s.lang), campaigns: await campaigns(), onCost: ({ costUsd }) => { usage.record({ action: 'video-auto', usage: { prompt_tokens: 0, completion_tokens: 0, cost: Number(costUsd) || 0 } }); store.kvSet('videoSpentUsd', String(spent() + costUsd)); store.kvSet('videoCalls', String(num('videoCalls', 0) + 1)); } });
+          await video.analyze(next.m, { lang: s.lang, langName: langName(s.lang), campaigns: await campaigns(), onCost: ({ step, model, usage: u, costUsd }) => { usage.record({ action: 'video-auto', label: `Automatic video ${step === 'speech' ? 'transcript' : 'summary'}`, model, usage: { prompt_tokens: Number(u?.prompt_tokens) || 0, completion_tokens: Number(u?.completion_tokens) || 0, cost: Number(costUsd) || 0 } }); store.kvSet('videoSpentUsd', String(spent() + costUsd)); store.kvSet('videoCalls', String(num('videoCalls', 0) + 1)); } });
         } catch (e) {
           // A video that cannot be read is remembered and skipped; anything else (an outage, no credit) stops the run.
           if (e.status === 422 || e.status === 502) video.markUnreadable(next.m, e.message);

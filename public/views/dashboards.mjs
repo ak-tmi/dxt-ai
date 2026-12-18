@@ -333,6 +333,45 @@ function AddWidget({ onAdd }) {
   </div>`;
 }
 
+// The AI readout at the top of a dashboard: a headline and a short paragraph reading this dashboard's figures for
+// what it is for. Written when the dashboard opens (and saved, so opening it again costs nothing). While widgets are
+// being added or removed it does not rewrite itself on every change: it offers to update instead.
+const SPARK = html`<svg aria-hidden="true" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="color: var(--accent-text)"><path d="M12 3l1.9 5.1L19 10l-5.1 1.9L12 17l-1.9-5.1L5 10l5.1-1.9z"/><path d="M19 15v4M17 17h4"/></svg>`;
+export function Readout({ page = 'custom', id = null, spec = null, range, auto = true, total = null }) {
+  const { lang, campaignIds, status, tz } = useApp();
+  const aiOn = status?.openrouter?.configured;
+  const [s, set] = useState({ loading: false, data: null, error: null });
+  const widgets = spec ? JSON.stringify(spec.widgets.map((w) => [w.type, w.params])) : '';
+  const first = useRef(widgets);
+  const key = JSON.stringify({ page, id, widgets, range, campaignIds, lang });
+  const run = (mode) => {
+    set((x) => ({ loading: mode !== 'peek', data: mode === 'peek' ? x.data : null, error: null, stale: false }));
+    api('/api/ai/readout', { method: 'POST', body: { page, id, spec: spec && { ...spec, range }, range, campaigns: campaignIds, lang, refresh: mode === 'refresh', peek: mode === 'peek' } })
+      .then((data) => set(data.none ? (x) => ({ loading: false, data: x.data, error: null, stale: Boolean(x.data) || 'none' }) : { loading: false, data, error: null }))
+      .catch((error) => set({ loading: false, data: null, error }));
+  };
+  useEffect(() => { if (aiOn) run(auto || widgets === first.current ? 'open' : 'peek'); }, [key, aiOn]);
+  const when = s.data?.savedAt ? new Intl.DateTimeFormat('en-GB', { timeZone: tz, day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }).format(new Date(s.data.savedAt)) : null;
+  const regen = html`<button type="button" class="icon-btn" aria-label="Rewrite the AI readout" title="Rewrite the AI readout (uses AI credits)" onClick=${() => run('refresh')} style="margin-left: auto"><svg aria-hidden="true" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 1 1-3-6.7L21 8"/><path d="M21 3v5h-5"/></svg></button>`;
+  return html`<section class="glass readout" aria-label="AI readout" style="border-radius: 20px; padding: 16px 18px; background: var(--hero); display: flex; flex-direction: column; gap: 8px">
+    <div style="display: flex; align-items: center; gap: 8px; font-size: 12px; color: var(--muted)">
+      ${SPARK}<span>AI readout${s.data?.basis ? ` · from ${fmtN(s.data.basis.total)} mentions` : ''}${when ? ` · ${s.data.saved ? 'saved' : 'written'} ${when}` : ''}</span>
+      ${s.data && !s.loading ? regen : null}
+    </div>
+    ${!aiOn ? html`<p style="margin: 0; font-size: 14px; color: var(--muted)">Add an AI key in Settings to get an AI readout of this dashboard.</p>`
+      : s.loading ? html`<${Loading} label="Reading this dashboard…" />`
+      : s.error ? html`<${ErrorBox} error=${s.error} onRetry=${() => run('open')} />`
+      : s.data?.empty ? html`<p style="margin: 0; font-size: 14px; color: var(--muted)">No mentions in this period, so there is nothing to read out yet.</p>`
+      : s.data ? html`
+        ${s.stale ? html`<p style="margin: 0; font-size: 12px; color: var(--muted)">The widgets have changed since this was written. <button type="button" class="link-btn" onClick=${() => run('open')}>Update the readout</button></p>` : null}
+        ${s.data.headline ? html`<h2 style="margin: 0; font-family: var(--font-d); font-weight: 800; font-size: 20px; letter-spacing: -0.02em; line-height: 1.3">${summaryText(s.data.headline)}</h2>` : null}
+        <p style="margin: 0; font-size: 14px; line-height: 1.6">${summaryText(s.data.summary)}</p>
+        ${total != null && s.data.basis && total !== s.data.basis.total ? html`<p style="margin: 0; font-size: 12px; color: var(--muted)">Written from ${fmtN(s.data.basis.total)} mentions; the count is ${fmtN(total)} now. <button type="button" class="link-btn" onClick=${() => run('refresh')}>Rewrite</button></p>` : null}`
+      : s.stale === 'none' ? html`<p style="margin: 0; font-size: 14px; color: var(--muted)">The readout is written from the widgets on this dashboard. <button type="button" class="link-btn" onClick=${() => run('open')}>Write the readout</button> (uses AI credits)</p>`
+      : html`<${Loading} label="Reading this dashboard…" />`}
+  </section>`;
+}
+
 function RangePills({ range, setRange }) {
   return html`<div role="group" aria-label="Period" class="glass" style="display: inline-flex; flex-wrap: wrap; padding: 4px; border-radius: 999px; gap: 2px">
     ${RANGES.map(([k, l]) => html`<button type="button" aria-pressed=${range === k} onClick=${() => setRange(k)} style=${`height: 32px; padding: 0 12px; border-radius: 999px; border: 0; font-size: 12px; font-weight: ${range === k ? 700 : 500}; background: ${range === k ? 'var(--pill-bg)' : 'transparent'}; color: ${range === k ? 'var(--pill-text)' : 'var(--muted)'}`}>${l}</button>`)}</div>`;
@@ -464,13 +503,12 @@ export function DashboardNew() {
           <button type="button" class="link-btn" style="align-self: flex-start" onClick=${() => { if (fromTemplate || confirm('Leave this dashboard? It has not been saved, and building it again uses AI.')) setSpec(null); }}>← All templates</button>
           <label style="display: flex; flex-direction: column; gap: 4px; font-size: 12px; color: var(--muted)">Dashboard name
             <input type="text" value=${spec.title} maxlength="80" onInput=${(e) => setSpec({ ...spec, title: e.currentTarget.value })} style="height: 40px; padding: 0 12px; border-radius: 12px; border: 1px solid var(--border); background: var(--surface2); color: var(--text); font-family: var(--font-d); font-size: 18px; font-weight: 700" /></label>
-          ${spec.objective ? html`<p style="margin: 0; font-size: 13px; line-height: 1.5"><b>Objective.</b> ${spec.objective}</p>` : null}
-          ${spec.background ? html`<p style="margin: 0; font-size: 13px; line-height: 1.5; color: var(--muted)"><b style="color: var(--text)">Background.</b> ${spec.background}</p>` : null}
           <div style="display: flex; flex-wrap: wrap; align-items: center; gap: 10px">
             <${RangePills} range=${range} setRange=${setRange} />
             <span style="margin-left: auto; display: flex; gap: 8px"><${AddWidget} onAdd=${(w) => setSpec({ ...spec, widgets: [...spec.widgets, w] })} /><button type="button" class="btn btn-cta" disabled=${saving || !spec.widgets.length || !spec.title.trim()} onClick=${save}>${saving ? 'Saving…' : 'Save dashboard'}</button></span>
           </div>
         </div>
+        <${Readout} spec=${spec} range=${range} auto=${false} />
         <${Board} spec=${spec} range=${range} editing=${true} onSpec=${setSpec} />`}
     </section>
   </div>`;
@@ -511,10 +549,7 @@ export function DashboardView() {
     </div>
   </div>
   <${DashTabs} current=${`/dashboards/view?id=${id}`} />
-  ${spec.objective || spec.background ? html`<div class="glass" style="border-radius: 18px; padding: 14px 16px; display: flex; flex-direction: column; gap: 6px">
-    ${spec.objective ? html`<p style="margin: 0; font-size: 13px; line-height: 1.5"><b>Objective.</b> ${spec.objective}</p>` : null}
-    ${spec.background ? html`<p style="margin: 0; font-size: 13px; line-height: 1.5; color: var(--muted)"><b style="color: var(--text)">Background.</b> ${spec.background}</p>` : null}
-  </div>` : null}
   <div style="display: flex; flex-wrap: wrap; align-items: center; gap: 10px"><${RangePills} range=${range} setRange=${setRange} />${editing && range !== d.data.dashboard.range ? html`<span style="font-size: 12px; color: var(--muted)">Saving keeps this period as the default.</span>` : null}</div>
+  <${Readout} id=${id} spec=${spec} range=${range} auto=${!editing} />
   <${Board} spec=${spec} range=${range} editing=${editing} onSpec=${setSpec} />`;
 }

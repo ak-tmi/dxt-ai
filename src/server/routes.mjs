@@ -19,6 +19,7 @@ import { registerPublicApi, ENDPOINTS, MAX_MESSAGES } from './publicapi.mjs';
 import { EVENTS as WEBHOOK_EVENTS, checkWebhookUrl } from './webhooks.mjs';
 import { createTranslator, TARGETS as TRANSLATE_TARGETS, MAX_CHARS as TRANSLATE_MAX_CHARS } from './translate.mjs';
 import { ENTITY_GROUPS, aggregateEntities, aggregateObjects } from './tagger.mjs';
+import { widgetFacts, compareFacts, entityFacts, unsupportedNumbers, dropSentences, readoutPrompt, parseReadout, READOUT_PURPOSE, READOUT_VERSION } from './readout.mjs';
 import { RowError, MAX_ROWS } from './uploads.mjs';
 import { readTable, SheetError } from './sheets.mjs';
 import { WIDGETS, SCOPES, UNAVAILABLE, validateSpec, computeWidget, builderContext, dashboardTemplates, detectEvents, bucketSummary, detectSentimentEvents, sentimentDrivers, pointItems, pointContext } from './dashboards.mjs';
@@ -748,6 +749,80 @@ export function createApi({ models, checks, decks, config, dxt, ai, store, cache
     const spec = validateSpec(j, campaigns.map((c) => c.id));
     if (!spec.widgets.length) throw new HttpError(502, 'The AI did not pick any usable widgets; try again or rephrase');
     sendJson(res, 200, { type: 'dashboard', spec });
+  }, { ai: true });
+
+  // The AI readout at the top of a dashboard (saved, in the builder, Comparison, Entities): a headline and a short
+  // paragraph reading that dashboard's own figures for its purpose. Saved per dashboard, period, day, campaigns and
+  // language, so opening the dashboard again reuses it; peek=true only returns a saved one. Every figure the AI
+  // writes is checked against the fact sheet: if some are not there it is asked once more, then those sentences go.
+  r.post('/api/ai/readout', async (req, res) => {
+    const b = await readJson(req, 64 * 1024);
+    const page = ['comparison', 'entities'].includes(b.page) ? b.page : 'custom';
+    let spec = null;
+    if (page === 'custom') {
+      const saved = b.id ? store.getDashboard(String(b.id)) : null;
+      if (b.id && !saved && !b.spec) throw new HttpError(404, 'Dashboard not found');
+      spec = validateSpec(b.spec || saved, await knownIds());
+      if (!spec.widgets.length) throw new HttpError(400, 'The dashboard has no widgets');
+    }
+    const range = v.range(b.range || spec?.range);
+    const ds = await dataset(v.ids(Array.isArray(b.campaigns) ? b.campaigns.join(',') : b.campaigns), range);
+    const items = visible(ds.items);
+    const lang = v.lang(b.lang);
+    const params = {
+      kind: 'readout', v: READOUT_VERSION, page, range, lang,
+      periodStart: zonedParts(new Date(rangeStart(range, config.tz) * 1000).toISOString(), config.tz).date,
+      campaigns: ds.campaigns.map((x) => x.id).sort((a, x) => a - x),
+      spec: spec ? { objective: spec.objective, background: spec.background, widgets: spec.widgets.map((w) => [w.type, w.params]) } : null,
+    };
+    const key = crypto.createHash('sha256').update(JSON.stringify(params)).digest('hex');
+    const had = b.refresh ? null : store.getSummary(key);
+    if (had) return sendJson(res, 200, { ...had.body, saved: true, savedAt: had.createdAt });
+    if (b.peek) return sendJson(res, 200, { none: true });
+    if (!items.length) return sendJson(res, 200, { empty: true });
+    const out = await cache.wrap(`readout:${key}:${b.refresh ? Date.now() : ''}`, async () => {
+      usage.guard();
+      let facts, title, purpose;
+      if (page === 'custom') {
+        const campaigns = (await campaignsWithRoles()).filter((c) => ds.campaigns.some((x) => x.id === c.id));
+        const search = (term) => store.searchIds(ds.startTs, `"${term}"`, 'mentions');
+        facts = widgetFacts(spec.widgets.map((w) => computeWidget(w, items, { campaigns, range, tz: config.tz, search })));
+        title = spec.title;
+        purpose = [spec.objective, spec.background].filter(Boolean).join(' ') || `A dashboard titled "${spec.title}".`;
+      } else if (page === 'comparison') {
+        facts = compareFacts(await comparison({ range, campaigns: params.campaigns.join(',') }));
+        title = 'Comparison'; purpose = READOUT_PURPOSE.comparison;
+      } else {
+        facts = entityFacts(aggregateEntities(items, store.tags(), { limit: 15 }), ENTITY_GROUPS);
+        title = 'Entities'; purpose = READOUT_PURPOSE.entities;
+        if (!facts.posts_tagged) throw new HttpError(409, 'No posts in this period have been tagged by AI yet, so there is nothing to read out');
+      }
+      const period = range === 'today' ? 'today' : `the last ${range.replace('d', '')} days`;
+      const messages = readoutPrompt({ title, purpose, period, facts, lang: langLine(b.lang) });
+      const ask = async (msgs) => {
+        const r2 = await ai.complete({ model: modelFor(b.lang), maxTokens: 1500, quick: config.quickAnswers, messages: msgs });
+        await usage.record({ action: 'readout', label: `Dashboard AI readout · ${title}`, model: r2.model, usage: r2.usage });
+        return { text: r2.text, model: r2.model };
+      };
+      let r1 = await ask(messages), got = parseReadout(r1.text);
+      if (!got) { r1 = await ask(messages); got = parseReadout(r1.text); }
+      if (!got) throw new HttpError(502, 'The AI readout came back unreadable; try again');
+      let bad = unsupportedNumbers(`${got.headline} ${got.summary}`, facts), retried = false;
+      if (bad.length) {
+        retried = true;
+        const again = await ask([...messages, { role: 'assistant', content: r1.text }, { role: 'user', content: `These figures are not in <facts>: ${bad.join(', ')}. Rewrite using only figures from <facts>. JSON only.` }]);
+        const g2 = parseReadout(again.text);
+        if (g2) { got = g2; r1 = again; bad = unsupportedNumbers(`${got.headline} ${got.summary}`, facts); }
+      }
+      const removed = bad.length;
+      if (removed) { got.summary = dropSentences(got.summary, bad); if (unsupportedNumbers(got.headline, facts).length) got.headline = ''; }
+      if (!got.summary) throw new HttpError(502, 'The AI readout used figures that are not in the data; try again');
+      if (removed) log.warn('readout: dropped sentences with figures not in the data', { page, bad });
+      const body = { ...got, model: r1.model, generatedAt: new Date().toISOString(), basis: { total: items.length }, checked: { retried, removed } };
+      store.putSummary(key, 'readout', params, body);
+      return body;
+    }, 5_000);
+    sendJson(res, 200, { ...out, saved: false, savedAt: out.generatedAt });
   }, { ai: true });
 
   // One-paragraph AI summary of a peak, dip, or sentiment high/low: key topics and the authors behind them.
