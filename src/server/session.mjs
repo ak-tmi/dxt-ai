@@ -39,6 +39,12 @@ export function createSessions({ store, config, env = {}, now = () => Date.now()
     ready: accounts.length > 0 || domains.length > 0,
     google: domains.length > 0,
     role: (user) => (!enabled || user === (admin ?? config.loginUser) || (googleUser(String(user || '')) && googleAdmins.has(user)) ? 'admin' : 'user'),
+    // A Google user's name and photo, kept at each sign-in (the cookie holds only the email).
+    profile(user) {
+      if (!googleUser(String(user || ''))) return null;
+      try { return JSON.parse(store.kvGet(`profile:${user}`) || 'null'); } catch { return null; }
+    },
+    saveProfile(user, p) { store.kvSet(`profile:${user}`, JSON.stringify({ name: p.name || null, given: p.given || null, picture: p.picture || null })); },
     // Signs the Google sign-in's short-lived state cookie with the same secret.
     mac: (body) => sign(body),
     // Both values are compared in constant time (as hashes, so their lengths do not leak either), and every account

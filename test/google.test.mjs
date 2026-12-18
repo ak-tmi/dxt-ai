@@ -51,8 +51,11 @@ test('google: only a verified Workspace account on an allowed domain gets in', a
   const ok = (rt, extra = {}) => ({ iss: 'https://accounts.google.com', aud: config.googleClientId, exp: t / 1000 + 3600, nonce: rt.nonce, email: 'Ana@Dataxet.com', email_verified: true, hd: 'dataxet.com', name: 'Ana', ...extra });
   const tryWith = async (extra, q = {}) => { const rt = roundTrip(g); claims = () => ok(rt, extra); return g.finish(req, { code: 'c0de', state: rt.state, ...q }, rt.cookie); };
 
-  const good = await tryWith({});
-  assert.deepEqual(good, { email: 'ana@dataxet.com', name: 'Ana' });
+  const good = await tryWith({ given_name: 'Ana', picture: 'https://lh3.googleusercontent.com/a/abc=s96-c' });
+  assert.deepEqual(good, { email: 'ana@dataxet.com', name: 'Ana', given: 'Ana', picture: 'https://lh3.googleusercontent.com/a/abc=s96-c' });
+  assert.equal((await tryWith({ picture: 'https://evil.example/p.png' })).picture, null, 'only Google\'s photo host');
+  assert.equal((await tryWith({ picture: 'http://lh3.googleusercontent.com/a/x' })).picture, null, 'https only');
+  assert.equal((await tryWith({ name: 'Ana\u0000 Krisna\n' })).name, 'Ana Krisna');
   const sent = calls.at(-1);
   assert.equal(sent.url, 'https://oauth2.googleapis.com/token');
   assert.deepEqual(Object.keys(sent.body).sort(), ['client_id', 'client_secret', 'code', 'code_verifier', 'grant_type', 'redirect_uri']);
@@ -96,6 +99,11 @@ test('google: only a verified Workspace account on an allowed domain gets in', a
   assert.equal(sessions.verify(sessions.issue('x@other.co').split(';')[0].split('=')[1]), null, 'another domain');
   assert.equal(sessions.verify(sessions.issue('Ana@dataxet.com').split(';')[0].split('=')[1]), null, 'only the lower-case form');
   assert.equal(createSessions({ store: openStore(':memory:'), config, google: false }).google, false);
+  // The name and photo kept at sign-in, read back for Google users only.
+  sessions.saveProfile('ana@dataxet.com', good);
+  assert.deepEqual(sessions.profile('ana@dataxet.com'), { name: 'Ana', given: 'Ana', picture: 'https://lh3.googleusercontent.com/a/abc=s96-c' });
+  assert.equal(sessions.profile('demo'), null);
+  assert.equal(sessions.profile('nobody@dataxet.com'), null);
 });
 
 test('google: the session ends when Google sign-in is switched off or the domain is removed', () => {

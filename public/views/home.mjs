@@ -201,6 +201,9 @@ function SummaryCards({ campaignIds, range, o, ready }) {
 
 export function Home() {
   const { t, tz, lang, campaignIds, range, status, notify } = useApp();
+  // A Google user is greeted by first name ("Good evening, Amien").
+  const prof = useData('/api/session').data?.profile;
+  const first = prof?.given || prof?.name?.split(/\s+/)[0] || null;
   const ready = status?.dxt360?.configured;
   const { loading, data, error, reload } = useData(ready ? `/api/overview?${qs({ campaigns: campaignIds, range })}` : null);
   const h = hourIn(tz);
@@ -217,7 +220,7 @@ export function Home() {
     <div style="display: flex; flex-wrap: wrap; align-items: flex-end; justify-content: space-between; gap: 16px">
       <div style="min-width: 0">
         <div style="font-size: 13px; color: var(--muted)">${date}</div>
-        <h1 style="margin: 2px 0 0; font-family: var(--font-d); font-weight: 800; font-size: 36px; letter-spacing: -0.025em; line-height: 1.15">${greet}</h1>
+        <h1 style="margin: 2px 0 0; font-family: var(--font-d); font-weight: 800; font-size: 36px; letter-spacing: -0.025em; line-height: 1.15">${greet}${first ? `, ${first}` : ''}</h1>
       </div>
       <div style="display: flex; flex-wrap: wrap; gap: 10px">
         <button type="button" onClick=${() => notify({ msg: 'Custom dashboards are not in this prototype yet.' })} style="height: 44px; padding: 0 18px; border-radius: 999px; border: 1px dashed var(--border); background: transparent; color: var(--text); font-size: 14px; font-weight: 600">+ ${t.newDash}</button>

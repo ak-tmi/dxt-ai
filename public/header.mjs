@@ -56,7 +56,7 @@ function SignOut({ style, tile }) {
   const s = useData('/api/session');
   if (!s.data?.loginEnabled) return null;
   const out = async () => { try { await api('/api/logout', { method: 'POST', body: {} }); } finally { dispatchEvent(new Event('signed-out')); } };
-  return html`<button type="button" style=${style} onClick=${out}><span style=${tile}>${svg(html`<path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4M16 17l5-5-5-5M21 12H9"/>`)}</span><span style="flex: 1">Sign out${s.data.user ? ` (${s.data.user}${s.data.role === 'admin' ? ', admin' : ''})` : ''}</span></button>`;
+  return html`<button type="button" style=${style} onClick=${out}><span style=${tile}>${svg(html`<path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4M16 17l5-5-5-5M21 12H9"/>`)}</span><span style="flex: 1">Sign out${s.data.user ? ` (${s.data.profile?.name || s.data.user}${s.data.role === 'admin' ? ', admin' : ''})` : ''}</span></button>`;
 }
 
 // Total data: how many mentions and retrieved comments the app holds, as a ring against the plan's message quota. Opens Plan and quota.
@@ -155,6 +155,15 @@ export function Header({ path, lang, setLang, theme, setTheme }) {
   // The account's name (set in Setup) and its initials for the round badges.
   const accountName = status?.account?.name || 'DXT360 Analytics';
   const badge = accountName.split(/\s+/).filter(Boolean).slice(0, 2).map((w) => [...w][0]).join('').toUpperCase() || 'DA';
+  // The signed-in person: a Google user's name and photo; otherwise the account's initials, as before.
+  const me = useData('/api/session').data;
+  const person = me?.profile?.name || null;
+  const [photoOk, setPhotoOk] = useState(true);
+  const photo = photoOk ? me?.profile?.picture : null;
+  const myBadge = person ? person.split(/\s+/).filter(Boolean).slice(0, 2).map((w) => [...w][0]).join('').toUpperCase() : badge;
+  const face = (size, border) => (photo
+    ? html`<img src=${photo} alt="" width=${size} height=${size} referrerpolicy="no-referrer" onError=${() => setPhotoOk(false)} style=${`display: block; width: ${size}px; height: ${size}px; border-radius: 999px; object-fit: cover`} />`
+    : myBadge);
   const dash = useMenu(), rep = useMenu(), help = useMenu(), notif = useMenu(), acct = useMenu();
   const onDash = path === '/' || path.startsWith('/dashboards');
   const boards = useDashboards();
@@ -250,8 +259,12 @@ export function Header({ path, lang, setLang, theme, setTheme }) {
     </div>
     <a href="/setup" class="glass ic" aria-label=${t.settings} title=${t.settings} aria-current=${path === '/setup' ? 'page' : null} style=${path === '/setup' ? 'background: var(--cta-soft)' : ''}>${svg(I.sliders)}</a>
     <div style="position: relative" ref=${acct.ref}>
-      <button type="button" class="glass ic" onClick=${acct.toggle} aria-haspopup="dialog" aria-expanded=${acct.open} aria-label=${t.account} style="font-size: 12px; font-weight: 700; border-color: var(--cta); color: var(--accent-text)">${badge}</button>
+      <button type="button" class="glass ic" onClick=${acct.toggle} aria-haspopup="dialog" aria-expanded=${acct.open} aria-label=${person ? `${t.account}: ${person}` : t.account} title=${person || null} style=${`font-size: 12px; font-weight: 700; border-color: var(--cta); color: var(--accent-text)${photo ? '; padding: 0; overflow: hidden' : ''}`}>${face(38)}</button>
       ${acct.open ? html`<div role="dialog" aria-label=${t.account} class="hdr-pop" style=${`${POP} right: 0; width: min(340px, calc(100vw - 28px)); box-sizing: border-box; border-radius: 18px; padding: 14px; display: flex; flex-direction: column; gap: 12px; text-align: left`}>
+        ${person ? html`<div style="display: flex; align-items: center; gap: 12px">
+          <span aria-hidden="true" style="flex: none; width: 44px; height: 44px; border-radius: 999px; border: 2px solid var(--cta); color: var(--accent-text); display: inline-flex; align-items: center; justify-content: center; font-weight: 800; overflow: hidden">${face(40)}</span>
+          <div style="min-width: 0"><div style="font-family: var(--font-d); font-weight: 700; font-size: 16px; overflow-wrap: anywhere">${person}</div><div style="font-size: 12px; color: var(--muted); overflow-wrap: anywhere">${me.user}${me.role === 'admin' ? ' · admin' : ''}</div></div>
+        </div>` : null}
         <div style="display: flex; align-items: center; gap: 12px">
           <span aria-hidden="true" style="flex: none; width: 44px; height: 44px; border-radius: 999px; border: 2px solid var(--cta); color: var(--accent-text); display: inline-flex; align-items: center; justify-content: center; font-weight: 800">${badge}</span>
           <div style="min-width: 0"><div style="font-family: var(--font-d); font-weight: 700; font-size: 16px; overflow-wrap: anywhere">${accountName}</div><div style="font-size: 12px; color: var(--accent-text); font-weight: 600">${status?.demo ? 'Mock mode' : 'Local prototype'}${status?.account?.clientId ? ` · DXT360 client ${status.account.clientId}` : ''}</div></div>

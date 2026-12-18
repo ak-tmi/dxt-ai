@@ -223,6 +223,8 @@ export function createApi({ models, checks, decks, config, dxt, ai, store, cache
       role: !sessions?.enabled || user ? (sessions?.role(user) ?? 'admin') : null,
       // Signed in, but the DXT360 key is not the one the stored data came from: the page asks what to do.
       held: Boolean(connection.held && (user || !sessions?.enabled)), ready: !sessions?.enabled || sessions.ready,
+      // A Google user's name, first name and photo (from Google, at sign-in); null for the username accounts.
+      profile: user ? sessions.profile(user) : null,
       // Sign in with Google is on: the login page shows its button and which domains it takes.
       google: google?.enabled ? { domains: google.domains } : null,
       accountName: store.kvGet('accountName') ?? config.accountName,
@@ -260,6 +262,7 @@ export function createApi({ models, checks, decks, config, dxt, ai, store, cache
     const out = await google.finish(req, query, parseCookies(req)[google.cookieName]);
     if (out.error) { log?.warn?.(`Google sign-in refused (${out.error})`); return back(res, [google.clear()], `/?google=${out.error}`); }
     log?.info?.(`Google sign-in: ${out.email}`);
+    sessions.saveProfile(out.email, out);
     back(res, [google.clear(), sessions.issue(out.email)], '/');
   });
   r.post('/api/logout', async (req, res) => {
@@ -782,7 +785,9 @@ export function createApi({ models, checks, decks, config, dxt, ai, store, cache
   // ---- reports (AI-written from a template)
   // Each template comes with its pages and, when one was saved, the outline to start from.
   const outlines = () => { try { return JSON.parse(store.kvGet('reportOutlines') || '{}') || {}; } catch { return {}; } };
-  const who = (req) => sessions?.verify?.(parseCookies(req)[sessions.cookieName]) || null;
+  // Who made or changed something, as people read it: a Google user's name, else the account's user name.
+  const nameOf = (u) => (u && sessions?.profile?.(u)?.name) || u || null;
+  const who = (req) => nameOf(sessions?.verify?.(parseCookies(req)[sessions.cookieName]));
   r.get('/api/reports/templates', async (req, res) => { const saved = outlines(), brand = decks.brandLook('your brand').name; sendJson(res, 200, { templates: REPORT_TEMPLATES.filter((x) => !x.hidden).map(({ id, name, description, deck }) => ({ id, name, description, deck: Boolean(deck), pages: templatePages(id, brand), outline: saved[id] || null })) }); });
   r.post('/api/reports/outline', async (req, res) => {
     const b = await readJson(req), tpl = REPORT_TEMPLATES.find((t) => t.id === b.template && t.deck); if (!tpl) throw new HttpError(400, 'Pick a report template');
@@ -812,7 +817,7 @@ export function createApi({ models, checks, decks, config, dxt, ai, store, cache
   });
   r.delete('/api/reports/standing/:id', async (req, res, { params }) => { const l = standing(), next = l.filter((x) => x.id !== params.id); if (next.length === l.length) throw new HttpError(404, 'That change was already removed'); saveStanding(next); sendJson(res, 200, { removed: true }); });
   // The app has one account, so a report made before its author was kept was made by that account too.
-  const author = (x) => x || config.loginUser;
+  const author = (x) => nameOf(x) || config.loginUser;
   r.get('/api/reports', async (req, res) => sendJson(res, 200, { reports: store.listReports().map((x) => ({ ...x, params: { ...x.params, by: author(x.params.by) }, revisedBy: x.revisions ? author(x.revisedBy) : null })) }));
   r.get('/api/reports/:id', async (req, res, { params }) => {
     const rep = store.getReport(params.id);
@@ -1011,7 +1016,7 @@ export function createApi({ models, checks, decks, config, dxt, ai, store, cache
   r.post('/api/uploads', async (req, res) => {
     needUploads();
     const b = await readJson(req, Math.ceil(MAX_FILE * 1.4) + 64 * 1024);
-    const by = sessions?.enabled ? sessions.verify(parseCookies(req)[sessions.cookieName]) : null;
+    const by = sessions?.enabled ? who(req) : null;
     try {
       let rows, name;
       if (b.kind === 'file') {

@@ -77,7 +77,10 @@ export function createGoogle({ config, clientSecret, mac, env = {}, now = () => 
     if (!ISSUERS.has(c.iss) || c.aud !== clientId || !(Number(c.exp) * 1000 > now()) || c.nonce !== st.n) return { error: 'failed' };
     if (c.email_verified !== true && c.email_verified !== 'true') return { error: 'domain' };
     if (!hd || !domains.includes(hd) || !email.endsWith(`@${hd}`)) return { error: 'domain' };
-    return { email, name: String(c.name || '').slice(0, 120) };
+    // The name and photo as Google has them, for the header and the greeting. Only Google's own photo host is kept.
+    const picture = /^https:\/\/[a-z0-9-]+\.googleusercontent\.com\//.test(String(c.picture || '')) ? String(c.picture).slice(0, 600) : null;
+    const clean = (s) => String(s || '').replace(/[\u0000-\u001f\u007f]/g, '').trim().slice(0, 120);
+    return { email, name: clean(c.name), given: clean(c.given_name), picture };
   }
 
   return { enabled, domains, allowed, start, finish, cookieName: COOKIE, clear: () => cookie('', 0), redirectUri };

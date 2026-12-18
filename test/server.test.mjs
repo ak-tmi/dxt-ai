@@ -959,7 +959,7 @@ test('account name: a setting shown in the header; the data service gives only a
 
 test('sign-in: the app\'s API needs a session; the default user is shown only with LOGIN_PREVIEW', async () => {
   // The shared test server runs with sign-in off: everything is open and the session says so.
-  assert.deepEqual((await get('/api/session')).j, { loginEnabled: false, authenticated: true, user: null, role: 'admin', held: false, ready: true, google: null, accountName: '', preview: null });
+  assert.deepEqual((await get('/api/session')).j, { loginEnabled: false, authenticated: true, user: null, role: 'admin', held: false, ready: true, profile: null, google: null, accountName: '', preview: null });
   const { createServer } = await import('../src/server/index.mjs');
   const mk = async (p, extra) => { const a = await createServer({ env: { PORT: String(p), SYNC_PAGE_DELAY_MS: '0', TAG_ENABLED: '0', DXT360_BASE_URL: `http://127.0.0.1:${port + 1}`, OPENROUTER_BASE_URL: `http://127.0.0.1:${port + 1}/openrouter`, ...extra },
     secrets: { values: SECRET, sources: { DXT360_USERNAME: 'env', DXT360_PASSWORD: 'env', DXT360_API_KEY: 'env', OPENROUTER_API_KEY: 'env' } }, storeFile: ':memory:' });
