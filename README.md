@@ -240,6 +240,10 @@ What the live API does (probed 26 Nov 2026), and why the sync works this way:
   - Tested 18 Dec 2026 on one recent post per platform: all five saved a valid mp4 (YouTube 1.8 MB, TikTok 5.5 MB,
     Instagram 39 MB, Facebook 3.5 MB, X 3.1 MB). A removed video, or one the platform shows only to signed-in
     users, gives a plain message instead.
+  - **On Render, YouTube refuses** ("Sign in to confirm you're not a bot": YouTube blocks many data-centre
+    addresses); TikTok, Instagram, Facebook and X work there (checked 18 Dec 2026). YouTube downloads work from the
+    app on a computer at home or in the office. Getting round the block needs YouTube sign-in cookies or a
+    residential proxy; neither is set up.
 - `node scripts/qc-video.mjs [--samples]` checks transcripts, summaries, the Video news page, costs and the
   Lemon8 posts against the database.
 

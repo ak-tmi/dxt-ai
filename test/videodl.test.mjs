@@ -63,5 +63,7 @@ test('video download: describes the file, then streams it as an attachment; a re
     const bad = createVideoDownloads({ bin: fakeBin(fs.mkdtempSync(path.join(dir, 'b-')), { fail: true }), log: { info() {} } });
     const b = await bad.info(m);
     assert.equal(b.available, false); assert.match(b.reason, /not available/);
+    const bot = createVideoDownloads({ bin: (() => { const d2 = fs.mkdtempSync(path.join(dir, 'c-')); const p = path.join(d2, 'yt-dlp'); fs.writeFileSync(p, '#!/bin/sh\necho "ERROR: [youtube] x: Sign in to confirm you\u2019re not a bot. Use --cookies" >&2; exit 1\n', { mode: 0o755 }); return p; })(), log: { info() {} } });
+    assert.match((await bot.info(post({ kind: 'youtube', id: 'dQw4w9WgXcQ' }, null))).reason, /YouTube refuses downloads to this server/);
   } finally { fs.rmSync(dir, { recursive: true, force: true }); }
 });

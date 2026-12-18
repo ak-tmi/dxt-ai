@@ -124,6 +124,8 @@ export function createVideoDownloads({ config = {}, log = console, bin: binOverr
 // yt-dlp's error lines, shortened to what a user can act on.
 function readable(s) {
   const t = String(s || '').replace(/^ERROR:\s*/, '').replace(/\[[\w:]+\]\s*[\w-]+:\s*/, '').trim();
+  // YouTube refuses many data-centre servers (Render's included) with "Sign in to confirm you're not a bot".
+  if (/not a bot/i.test(t)) return 'YouTube refuses downloads to this server (it takes it for a bot). Download it from the app running on your own computer instead.';
   if (/removed|unavailable|not available|private/i.test(t)) return `The platform says the video is not available (${t.slice(0, 120)}).`;
   if (/log ?in|sign ?in|cookies|age/i.test(t)) return 'The platform only shows this video to signed-in users, so it cannot be downloaded here.';
   if (/max-filesize|larger than max/i.test(t)) return 'The video is larger than the download limit.';
