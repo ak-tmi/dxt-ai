@@ -2,7 +2,7 @@
 // one report. The layouts (campaign.mjs and the rest) always draw the whole template; compose() then applies what is
 // particular to one report, so no change to a report can ever touch the template.
 import { applyLook, lookTheme, plainFrame } from './look.mjs';
-import { createKit, num, W, M, CW } from './kit.mjs';
+import { createKit, num, M, CW } from './kit.mjs';
 import { textHeight, wrapLines, fitSize, clampLines, int, pc, signed, perPost } from './text.mjs';
 import { makeTheme } from './theme.mjs';
 import { shortDate } from './facts.mjs';

@@ -39,7 +39,6 @@ const KINDS = {
   spokesperson: { title: 'spokespeople and public figures', needs: ['brand', 'people'], ...figures },
   brand: { title: 'brand and content effectiveness', needs: ['brand'], ...content },
 };
-export const DECK_KINDS = Object.keys(KINDS);
 // The pages of a saved report body, with everything that is particular to this one report applied.
 // Cover pictures are only offered to the agent when a request is about one.
 export const aboutPicture = (t) => /cover|picture|photo|image|sampul|gambar|foto|muka depan|ปก|รูป/i.test(t);

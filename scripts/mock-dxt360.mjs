@@ -54,13 +54,14 @@ function cursorTime(tok) {
 }
 
 export function startMock(port = 5361) {
-  const items = makeItems();
+  const items = makeItems(), asked = [];
   const server = http.createServer(async (req, res) => {
     const url = new URL(req.url, 'http://mock');
     const json = (s, b) => { res.writeHead(s, { 'Content-Type': 'application/json' }); res.end(JSON.stringify(b)); };
     // --- DXT360
     if (url.pathname === '/login' && req.method === 'POST') {
-      if (!/^Basic /.test(req.headers.authorization || '') || !req.headers['x-apig-appcode']) return json(401, { message: 'bad credentials' });
+      // A key that contains "refused" is turned down, to try what the app does with a wrong one.
+      if (!/^Basic /.test(req.headers.authorization || '') || !req.headers['x-apig-appcode'] || /refused/.test(req.headers['x-apig-appcode'])) return json(401, { message: 'bad credentials' });
       return json(200, { token: 'mock-token' });
     }
     if (url.pathname === '/campaign' || url.pathname === '/latest') {
@@ -92,10 +93,18 @@ export function startMock(port = 5361) {
     // --- OpenRouter
     if (url.pathname === '/openrouter/key') return json(200, { data: { label: 'mock', limit_remaining: 5 } });
     // Prices per token, as OpenRouter's model list gives them (used when a reply reports no cost).
-    if (url.pathname === '/openrouter/models') return json(200, { data: [{ id: 'anthropic/claude-sonnet-5.5', pricing: { prompt: '0.000003', completion: '0.000015' } }] });
+    if (url.pathname === '/openrouter/models') {
+      const m = (id, name, prompt, completion, input = ['text'], context = 200000) => ({ id, name, context_length: context, pricing: { prompt, completion }, architecture: { input_modalities: input } });
+      return json(200, { data: [
+        m('anthropic/claude-opus-5.5', 'Claude Opus 5.5', '0.000005', '0.000025', ['text', 'image']), m('anthropic/claude-sonnet-5.5', 'Claude Sonnet 5.5', '0.000003', '0.000015', ['text', 'image']),
+        m('anthropic/claude-haiku-5.5', 'Claude Haiku 5.5', '0.000001', '0.000005', ['text', 'image']), m('google/gemma-4-31b-it', 'Gemma 4 31B', '0.0000001', '0.0000002', ['text', 'image'], 128000),
+        m('google/gemini-3.5-flash-lite', 'Gemini 3.5 Flash Lite', '0.0000001', '0.0000004', ['text', 'image', 'audio', 'video'], 1000000),
+      ] });
+    }
     if (url.pathname === '/openrouter/chat/completions' && req.method === 'POST') {
       let body = '';
       for await (const c of req) body += c;
+      try { asked.push(JSON.parse(body)); if (asked.length > 400) asked.shift(); } catch { /* answered below */ }
       const b = JSON.parse(body || '{}');
       const reply = '[mock AI] This is a canned reply from the local mock, not a real model. The data has mentions across several channels; sentiment is mostly neutral.';
       const wantsJson = JSON.stringify(b.messages || []).includes('Reply with JSON only');
@@ -205,6 +214,7 @@ export function startMock(port = 5361) {
     }
     json(404, { message: 'not found' });
   });
+  server.asked = asked; // the last requests to the AI, for tests
   server.items = items; // tests change the figures of a post here, as DXT360 does when it updates one
   return new Promise((resolve) => server.listen(port, '127.0.0.1', () => resolve(server)));
 }

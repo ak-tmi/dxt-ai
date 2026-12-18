@@ -14,8 +14,8 @@ import { estimate } from './comments.mjs';
 import { fmtCredits } from '../../public/credits.mjs';
 
 export const SOCIAL = [1, 2, 6, 7, 11, 12];
-export const FOLLOW_DAYS = 3;
-export const MAX_FOLLOWS = 300;
+const FOLLOW_DAYS = 3;
+const MAX_FOLLOWS = 300;
 const DAY = 864e5, RETRY = 30 * 60_000, MAX_PAGES = 4;
 const tsOf = (m) => (m.publishedAt ? Math.floor(Date.parse(m.publishedAt) / 1000) : 0);
 
@@ -90,9 +90,11 @@ export function createEngage({ store, dxt, lookup, lemon8, config, log, visible,
   async function refresh(ids) {
     const all = visible(ids.map((id) => store.getMention(id)).filter(Boolean)), list = all.filter((m) => SOCIAL.includes(m.channelId)), other = new Set(all.filter((m) => !SOCIAL.includes(m.channelId)).map((m) => m.id));
     const live = await readLive(list);
-    const out = await fromDxt(list.filter((m) => m.channelId !== 12));
+    // Posts uploaded by hand are not in DXT360: only the platform's own figures can update them.
+    const out = await fromDxt(list.filter((m) => m.channelId !== 12 && !m.uploaded));
     // DXT360 could not be read, but the platform could: its figures go in on their own.
-    for (const m of list) if (live.has(m.id) && ['gone', 'error'].includes(out.get(m.id)?.status)) out.set(m.id, save(m, m, store.rawOf(m.id)));
+    for (const m of list) if (live.has(m.id) && (m.uploaded || ['gone', 'error'].includes(out.get(m.id)?.status))) out.set(m.id, save(m, m, store.rawOf(m.id)));
+    for (const m of list) if (m.uploaded && m.channelId !== 12 && !out.has(m.id)) out.set(m.id, { id: m.id, status: 'same', mention: m });
     for (const id of live) if (out.has(id)) out.get(id).live = true;
     // Lemon8 posts are not from DXT360: their own page is read again, at that reader's pace.
     for (const m of list.filter((x) => x.channelId === 12)) {

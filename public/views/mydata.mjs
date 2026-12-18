@@ -1,9 +1,11 @@
 // My Data, ported from the canvas list board (Main.dc.html): filter rail, hero strip, toolbar, mention rows, pager.
-import { html, useApp, useData, qs, api, fmtN, fmtCompact, useState, useEffect, useRef, useMemo, useOutside, CHANNELS, CHANNEL_COLOR, safeUrl, SENT_TONE, initials, pref, useNarrow, useFitHeight } from '../lib.mjs';
-import { Loading, ErrorBox, Empty, Avatar, DataNote, CampTag, roleStyle, ROLE_LABEL, PostTime, LangTag } from '../components.mjs';
+import { html, useApp, useData, qs, api, fmtN, fmtCompact, useState, useEffect, useRef, useMemo, useOutside, CHANNELS, safeUrl, SENT_TONE, pref, useFitHeight } from '../lib.mjs';
+import { Loading, ErrorBox, Empty, Avatar, DataNote, CampTag, roleStyle, ROLE_LABEL, PostTime, LangTag, AiTags, ENTITY_GROUP } from '../components.mjs';
 import { toParagraphs } from '../text.mjs';
+import { highlightRegExp } from '../search.mjs';
 import { VideoAnalysis } from './video.mjs';
 import { Translation } from './translate.mjs';
+import { SentimentDialog, SentimentButton } from './sentiment.mjs';
 import { ICONS, RowMenu, SelectionBar, ExcludeManyDialog, PostActivity, FollowBadge, usePostActions, isFollowed, isSocial, sourceWord, askText } from './postactions.mjs';
 
 // A mention's campaigns as objects, in campaign order (own brand first, then competitors, then topics).
@@ -31,10 +33,8 @@ export function useSideCounts() {
 }
 
 function Highlight({ text, q }) {
-  const terms = [];
-  String(q || '').replace(/"([^"]+)"|([^\s,]+)/g, (_, a, b) => { terms.push((a || b).toLowerCase()); return ''; });
-  if (!terms.length) return text;
-  const re = new RegExp(`(${terms.map((x) => x.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('|')})`, 'gi');
+  const re = highlightRegExp(q);
+  if (!re) return text;
   return String(text).split(re).map((part, i) => (i % 2 ? html`<mark class="mk">${part}</mark>` : part));
 }
 
@@ -76,22 +76,24 @@ function cardMetrics(m) {
     ? [['Ad (IDR)', x.adValue ? fmtCompact(x.adValue) : '–'], ['PR (IDR)', x.prValue ? fmtCompact(x.prValue) : '–'], ['Views', x.pageViews ? fmtCompact(x.pageViews) : '–'], ['Reach', x.reach ? fmtCompact(x.reach) : '–']]
     : [['Engage', fmtCompact(x.engagement)], ['Likes', fmtCompact(x.likes)], ['Views', x.views ? fmtCompact(x.views) : '–'], [m.channelId === 2 ? 'Page likes' : 'Followers', x.followers ? fmtCompact(x.followers) : '–']];
 }
-function Thumb({ m, ratio = '4 / 3', big }) {
+// `foot`: what lies over the bottom edge of the picture (the gallery card puts its campaign and sentiment there).
+function Thumb({ m, ratio = '4 / 3', big, foot }) {
   const [broken, setBroken] = useState(false);
   const img = safeUrl(m.image) || safeUrl(m.media?.video?.poster) || safeUrl(m.media?.images?.[0]);
   const chip = html`<span style=${`position: absolute; left: 8px; top: 8px; z-index: 1; display: inline-flex; align-items: center; gap: 4px; padding: 2px 8px; border-radius: 999px; background: ${img && !broken ? 'rgba(5, 10, 22, 0.72)' : 'var(--chip)'}; color: ${img && !broken ? '#F3F5FF' : 'var(--muted)'}; font-size: 10px; font-weight: 700`}>${CH_ICON[m.channelId] || null}${m.channel}</span>`;
   if (img && !broken) {
     return html`<span style=${`position: relative; display: block; aspect-ratio: ${ratio}; border-radius: 16px; overflow: hidden; background: var(--chip)`}>${chip}
       <img src=${img} alt="" loading="lazy" referrerpolicy="no-referrer" onError=${() => setBroken(true)} style="position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover" />
-      ${m.media?.video || videoFromUrl(m) ? html`<span aria-label="Video" style="position: absolute; right: 8px; bottom: 8px; width: 28px; height: 28px; border-radius: 999px; background: rgba(5, 10, 22, .72); display: flex; align-items: center; justify-content: center"><svg aria-hidden="true" width="12" height="12" viewBox="0 0 24 24" fill="#fff"><path d="M8 5v14l11-7z"/></svg></span>` : null}</span>`;
+      ${m.media?.video || videoFromUrl(m) ? html`<span aria-label="Video" style=${`position: absolute; right: 8px; ${foot ? 'top: 40px' : 'bottom: 8px'}; width: 28px; height: 28px; border-radius: 999px; background: rgba(5, 10, 22, .72); display: flex; align-items: center; justify-content: center`}><svg aria-hidden="true" width="12" height="12" viewBox="0 0 24 24" fill="#fff"><path d="M8 5v14l11-7z"/></svg></span>` : null}
+      ${foot ? html`<span class="thumb-foot">${foot}</span>` : null}</span>`;
   }
   if (big) return null;
-  return html`<span style=${`position: relative; display: flex; flex-direction: column; justify-content: center; aspect-ratio: ${ratio}; border-radius: 16px; background: linear-gradient(160deg, var(--surface2), var(--chip)); padding: 30px 18px 16px; box-sizing: border-box; overflow: hidden`}>${chip}
+  return html`<span style=${`position: relative; display: flex; flex-direction: column; justify-content: center; aspect-ratio: ${ratio}; border-radius: 16px; background: linear-gradient(160deg, var(--surface2), var(--chip)); padding: ${foot ? '30px 18px 44px' : '30px 18px 16px'}; box-sizing: border-box; overflow: hidden`}>${chip}
     <span aria-hidden="true" style="position: absolute; right: 12px; bottom: -14px; font-family: var(--font-d); font-size: 64px; line-height: 1; color: var(--label); opacity: 0.35">”</span>
-    <span style="position: relative; font-size: 14px; font-weight: 700; line-height: 1.35; display: -webkit-box; -webkit-line-clamp: 4; -webkit-box-orient: vertical; overflow: hidden">${m.title || m.text}</span></span>`;
+    <span style="position: relative; font-size: 14px; font-weight: 700; line-height: 1.35; display: -webkit-box; -webkit-line-clamp: ${foot ? 3 : 4}; -webkit-box-orient: vertical; overflow: hidden">${m.title || m.text}</span>${foot ? html`<span class="thumb-foot plain">${foot}</span>` : null}</span>`;
 }
 
-function GalleryCard({ m, q, on, onPick, checked, onCheck }) {
+function GalleryCard({ m, q, tq, on, onPick, checked, onCheck, onSentiment }) {
   const { tz, campaigns, t } = useApp();
   const tone = SENT_TONE[m.sentiment] || SENT_TONE.null;
   const camps = campsOf(m, campaigns);
@@ -99,7 +101,7 @@ function GalleryCard({ m, q, on, onPick, checked, onCheck }) {
   return html`<article class="glass card" style=${`position: relative; border-radius: 20px; display: flex; outline: ${on ? 2 : checked ? 1 : 2}px solid ${on || checked ? 'var(--accent-text)' : 'transparent'}`}>
     <label class="card-check" title="Select"><input type="checkbox" aria-label=${`Select post by ${m.author}`} checked=${checked} onChange=${onCheck} /></label>
     <button type="button" onClick=${onPick} aria-pressed=${on} style="flex: 1; min-width: 0; text-align: left; background: transparent; border: 0; color: inherit; padding: 10px; border-radius: 20px; display: flex; flex-direction: column; gap: 8px">
-      <${Thumb} m=${m} />
+      <${Thumb} m=${m} foot=${html`<span style="flex: 1; min-width: 0; display: inline-flex; align-items: center; gap: 4px; overflow: hidden">${camps[0] ? html`<${CampTag} c=${camps[0]} />` : '–'}${camps.length > 1 ? html`<span title=${camps.slice(1).map((c) => c.name).join(', ')} style="color: var(--muted); font-weight: 600">+${camps.length - 1}</span>` : null}</span>`} />
       <span style="display: flex; align-items: center; gap: 6px; min-width: 0; padding: 0 2px">
         <${Avatar} name=${m.author} channelId=${m.channelId} src=${m.avatar} size=${22} />
         <span style="font-size: 12px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap">${m.author}</span>
@@ -107,12 +109,12 @@ function GalleryCard({ m, q, on, onPick, checked, onCheck }) {
       </span>
       ${hasImg && (m.title || m.text) ? html`<span style="font-size: 13px; font-weight: 700; line-height: 1.35; padding: 0 2px; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden"><${Highlight} text=${m.title || m.text} q=${q} /></span>` : null}
       ${m.title && m.text ? html`<span style="font-size: 12px; line-height: 1.45; color: var(--muted); padding: 0 2px; white-space: pre-wrap; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden"><${Highlight} text=${m.text} q=${q} /></span>` : null}
+      ${m.aiTags ? html`<span style="display: flex; gap: 4px; overflow: hidden; padding: 0 2px"><${AiTags} m=${m} max=${2} q=${tq} /></span>` : null}
       <span style="margin-top: auto; display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 4px; border-top: 1px solid var(--border); padding-top: 7px; text-align: center; font-variant-numeric: tabular-nums">
         ${cardMetrics(m).map(([k, v]) => html`<span><span style="display: block; font-size: 12px; font-weight: 600">${v}</span><span style="display: block; font-size: 10px; color: var(--muted)">${k}</span></span>`)}
       </span>
-      <span style="display: flex; align-items: center; gap: 6px; font-size: 11px; min-width: 0; padding: 0 2px">
-        <span style="flex: 1; min-width: 0; display: inline-flex; align-items: center; gap: 4px; overflow: hidden">${camps[0] ? html`<${CampTag} c=${camps[0]} />` : '–'}${camps.length > 1 ? html`<span title=${camps.slice(1).map((c) => c.name).join(', ')} style="color: var(--muted); font-weight: 600">+${camps.length - 1}</span>` : null}</span>
-        <span style=${`flex: none; padding: 2px 8px; border-radius: 999px; font-weight: 700; background: ${tone[0]}; color: ${tone[1]}`}>${m.sentiment ? t[m.sentiment] : '–'}</span>
+      <span style="display: flex; justify-content: flex-end; font-size: 11px; padding: 0 2px">
+        <${SentimentButton} m=${m} t=${t} onOpen=${onSentiment} style=${`flex: none; padding: 2px 6px 2px 8px; border-radius: 999px; font-weight: 700; background: ${tone[0]}; color: ${tone[1]}`} />
       </span>
     </button>
   </article>`;
@@ -170,7 +172,7 @@ function Media({ m }) {
   </div>`;
 }
 
-function Detail({ m, q, onClose, onNoise, onExclude, actions, rev }) {
+function Detail({ m, q, tq, onClose, onNoise, onExclude, actions, rev, onSentiment }) {
   const { tz, campaigns, t, notify, openAgent } = useApp();
   const tone = SENT_TONE[m.sentiment] || SENT_TONE.null;
   const camps = campsOf(m, campaigns);
@@ -236,8 +238,9 @@ function Detail({ m, q, onClose, onNoise, onExclude, actions, rev }) {
     ${m.title ? html`<h2 style="margin: 0; font-family: var(--font-d); font-weight: 700; font-size: 21px; letter-spacing: -0.02em; line-height: 1.3"><${Highlight} text=${m.title} q=${q} /></h2>` : null}
     <div style="display: flex; flex-direction: column; gap: 10px">${paras.map((para) => html`<p style="margin: 0; font-size: 15px; line-height: 1.6; white-space: pre-wrap; overflow-wrap: anywhere"><${Highlight} text=${para} q=${q} /></p>`)}</div>
     ${url ? html`<div style="font-size: 12px; color: var(--info-text); overflow: hidden; text-overflow: ellipsis; white-space: nowrap">${m.url}</div>` : null}
+    <${AiTags} m=${m} q=${tq} />
     <div style="display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px">
-      <div style=${tile}><div style="font-size: 12px; color: var(--muted)">${t.sentiment}</div><div style="margin-top: 6px"><span style=${`padding: 3px 12px; border-radius: 999px; font-size: 13px; font-weight: 700; background: ${tone[0]}; color: ${tone[1]}`}>${m.sentiment ? t[m.sentiment] : '–'}</span></div></div>
+      <div style=${tile}><div style="font-size: 12px; color: var(--muted)">${t.sentiment}</div><div style="margin-top: 6px"><${SentimentButton} m=${m} t=${t} onOpen=${onSentiment} style=${`padding: 3px 10px 3px 12px; border-radius: 999px; font-size: 13px; font-weight: 700; background: ${tone[0]}; color: ${tone[1]}`} /></div></div>
       <div style=${tile}><div style="font-size: 12px; color: var(--muted)">${camps.length > 1 ? t.campaigns : 'Campaign'}</div><div style="margin-top: 6px; display: flex; flex-wrap: wrap; gap: 4px">${camps.map((c) => html`<${CampTag} c=${c} size="md" />`)}</div></div>
     </div>
     <dl style="margin: 0; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px">
@@ -301,6 +304,38 @@ function Sentinel({ onVisible, active, dep }) {
 
 // A filter-rail section with a header that folds it away; the folded state is remembered per section.
 // Sections start folded unless \`defaultOpen\` (the period and sentiment stay open).
+// AI tag filter: search the people, places, products and picture objects the AI found in this period, and pick
+// any number; posts must carry all the picked tags. Values are "e:<name>" (entity) or "o:<label>" (object).
+function AiTagFilter({ range, campaignIds, value, onChange }) {
+  const [draft, setDraft] = useState('');
+  const [s, setS] = useState('');
+  useEffect(() => { const id = setTimeout(() => setS(draft.trim()), 250); return () => clearTimeout(id); }, [draft]);
+  const d = useData(`/api/ai-tags?${qs({ campaigns: campaignIds, range, q: s, limit: 18 })}`);
+  const on = new Set(value.map((x) => x.toLowerCase()));
+  const label = (k) => k.slice(2);
+  const pill = 'height: 30px; max-width: 100%; padding: 0 10px; border-radius: 999px; font-size: 12px; font-weight: 600; display: inline-flex; align-items: center; gap: 6px; min-width: 0';
+  const dot = (r) => (r.kind === 'entity' ? html`<span aria-hidden="true" style=${`flex: none; width: 7px; height: 7px; border-radius: 50%; background: ${(ENTITY_GROUP[r.group] || ENTITY_GROUP.MISC)[1]}`}></span>` : html`<svg aria-hidden="true" width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="flex: none"><rect x="3" y="5" width="18" height="14" rx="2"/><circle cx="9" cy="10" r="1.6"/><path d="m21 16-5-5-8 8"/></svg>`);
+  const rows = (d.data?.rows || []).filter((r) => !on.has(r.key.toLowerCase()));
+  return html`<div style="display: flex; flex-direction: column; gap: 10px">
+    ${value.length ? html`<div role="group" aria-label="Picked AI tags" style="display: flex; flex-wrap: wrap; gap: 6px">
+      ${value.map((k) => html`<button type="button" aria-label=${`Remove ${label(k)}`} onClick=${() => onChange(value.filter((x) => x !== k))} style=${`${pill}; border: 1px solid var(--accent-text); background: var(--cta-soft); color: var(--accent-text)`}><span style="overflow: hidden; text-overflow: ellipsis; white-space: nowrap">${label(k)}</span><span aria-hidden="true">×</span></button>`)}
+      ${value.length > 1 ? html`<button type="button" onClick=${() => onChange([])} style="height: 30px; padding: 0 6px; border: 0; background: transparent; color: var(--muted); font-size: 12px; font-weight: 600; text-decoration: underline">Clear</button>` : null}
+    </div>` : null}
+    <label style="display: flex; align-items: center; gap: 8px; height: 40px; padding: 0 12px; border-radius: 999px; border: 1px solid var(--border); background: var(--surface2); color: var(--muted)">
+      <svg aria-hidden="true" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="7"/><path d="m21 21-4.3-4.3"/></svg>
+      <span class="sr">Search AI tags</span>
+      <input type="search" value=${draft} maxlength="80" onInput=${(e) => setDraft(e.currentTarget.value)} placeholder="Search people, places, products…" style="flex: 1; min-width: 0; background: transparent; border: 0; outline: 0; color: var(--text); font: inherit; font-size: 13px" />
+    </label>
+    ${d.error ? html`<p role="alert" style="margin: 0; font-size: 12px; color: var(--neg-text)">${d.error.message}</p>`
+      : !d.data ? html`<${Loading} label="Reading the tags" />`
+      : !rows.length ? html`<p style="margin: 0; font-size: 12px; color: var(--muted)">${s ? `No AI tags match “${s}” in this period.` : d.data.coverage.tagged ? 'No more tags in this period.' : 'No posts in this period are tagged yet.'}</p>`
+      : html`<div role="group" aria-label=${s ? `AI tags matching ${s}` : 'Most common AI tags'} style="display: flex; flex-wrap: wrap; gap: 6px">
+        ${rows.map((r) => html`<button type="button" title=${`${r.kind === 'entity' ? (ENTITY_GROUP[r.group] || ENTITY_GROUP.MISC)[0] : 'In the picture'}: ${r.name} · ${fmtN(r.posts)} ${r.posts === 1 ? 'post' : 'posts'}`} onClick=${() => onChange([...value, r.key])} style=${`${pill}; border: 1px solid var(--border); background: transparent; color: var(--text)`}>${dot(r)}<span style="overflow: hidden; text-overflow: ellipsis; white-space: nowrap">${r.name}</span><span style="color: var(--muted); font-weight: 500; font-variant-numeric: tabular-nums">${fmtCompact(r.posts)}</span></button>`)}
+      </div>`}
+    ${d.data ? html`<p style="margin: 0; font-size: 11px; line-height: 1.5; color: var(--label)">${d.data.matches > rows.length + value.length && rows.length ? `Showing the ${rows.length} most common of ${fmtN(d.data.matches)}. ` : ''}Posts must carry every tag you pick. Covers the ${fmtN(d.data.coverage.tagged)} of ${fmtN(d.data.coverage.total)} posts tagged so far.</p>` : null}
+  </div>`;
+}
+
 function RailSection({ id, title, extra, first, defaultOpen = false, children }) {
   const [open, setOpen] = useState(pref.get(`rail2.${id}`, defaultOpen));
   const toggle = () => { setOpen(!open); pref.set(`rail2.${id}`, !open); };
@@ -351,12 +386,13 @@ export function MyData() {
   const fromUrl = useMemo(() => { const u = new URLSearchParams(location.search); const at = u.get('at') || '', sn = u.get('sentiment');
     const ch = Number(u.get('channel')), chs = (u.get('channels') || '').split(',').map(Number).filter((n) => CHANNELS[n]);
     return { q: (u.get('q') || '').slice(0, 200), at: /^\d{4}-\d{2}-\d{2}$|^\d{1,2}$/.test(at) ? at : '', sentiment: ['positive', 'neutral', 'negative'].includes(sn) ? sn : 'all',
-      channel: CHANNELS[ch] ? ch : 'all', channels: chs, scope: ['authors', 'mentions'].includes(u.get('scope')) ? u.get('scope') : 'all' }; }, []);
-  const [f, setF] = useState({ channel: fromUrl.channel, channels: fromUrl.channels, sentiment: fromUrl.sentiment, q: fromUrl.q, scope: fromUrl.scope, sort: 'newest', at: fromUrl.at, tag: '' });
+      channel: CHANNELS[ch] ? ch : 'all', channels: chs, scope: ['authors', 'mentions', 'tags'].includes(u.get('scope')) ? u.get('scope') : 'all' }; }, []);
+  const [f, setF] = useState({ channel: fromUrl.channel, channels: fromUrl.channels, sentiment: fromUrl.sentiment, q: fromUrl.q, scope: fromUrl.scope, sort: 'newest', at: fromUrl.at, tag: '', ai: [] });
   const ownTags = useData('/api/checks/tags').data?.items || [];
   const [qDraft, setQDraft] = useState(fromUrl.q);
   const [sel, setSel] = useState([]);
   const [exFor, setExFor] = useState(null);
+  const [sentFor, setSentFor] = useState(null);
   const [exMany, setExMany] = useState(null);
   const [menu, setMenu] = useState(null); // { m, at: the button that opened it }
   const initialView = ['list', 'gallery'].includes(new URLSearchParams(location.search).get('view')) ? new URLSearchParams(location.search).get('view') : pref.get('mydataView', 'list');
@@ -377,7 +413,8 @@ export function MyData() {
   const [gen, setGen] = useState(false);
   const setView = (v) => { setViewRaw(v); pref.set('mydataView', v); setRailOpen(v === 'list'); railWas.current = null; setOpenId(null); history.replaceState(null, '', v === 'gallery' ? '/my-data?view=gallery' : '/my-data'); };
   const side = useSideCounts();
-  const params = qs({ campaigns: campaignIds, range, ...f, channels: f.channels });
+  const params = qs({ campaigns: campaignIds, range, ...f, channels: f.channels, ai: f.ai.join(',') });
+  const tagQ = f.scope === 'all' || f.scope === 'tags' ? f.q : '';
   const inf = useInfinite(params);
   const { loading, error } = inf;
   const reload = inf.reset;
@@ -428,6 +465,7 @@ export function MyData() {
     '-',
     safeUrl(m.url) && { icon: ICONS.open, label: 'Open original', href: safeUrl(m.url) },
     { icon: ICONS.ask, label: 'Ask the agent about it', run: () => openAgent(askText(m)) },
+    { icon: ICONS.sentiment, label: 'Change sentiment', run: () => setSentFor(m) },
     '-',
     { icon: ICONS.exclude, label: `Exclude ${sourceWord(m)}`, run: () => setExFor(m) },
     { icon: ICONS.noise, label: 'Mark Noise', tone: 'var(--neg-text)', run: () => noise([m.id]) },
@@ -437,9 +475,9 @@ export function MyData() {
   const totalAll = Object.values(counts).reduce((a, b) => a + b, 0);
   const rows = data?.mentions || [];
   const allSel = rows.length > 0 && rows.every((m) => sel.includes(m.id));
-  const expQs = qs({ campaigns: campaignIds, range, channel: f.channel, channels: f.channels, sentiment: f.sentiment, q: f.q, scope: f.scope, sort: f.sort, at: f.at, tag: f.tag });
+  const expQs = qs({ campaigns: campaignIds, range, channel: f.channel, channels: f.channels, sentiment: f.sentiment, q: f.q, scope: f.scope, sort: f.sort, at: f.at, tag: f.tag, ai: f.ai.join(',') });
   const hrefs = { csv: `/api/export.csv?${expQs}`, xlsx: `/api/export.xlsx?${expQs}`, pdf: `/print/my-data?${expQs}` };
-  const active = [f.q, f.sentiment !== 'all', f.channels.length, f.channel !== 'all', campaignIds.length, f.at, f.tag].filter(Boolean).length;
+  const active = [f.q, f.sentiment !== 'all', f.channels.length, f.channel !== 'all', campaignIds.length, f.at, f.tag, f.ai.length].filter(Boolean).length;
   // Sentiment of every mention that matches the filters (counted on the server), not only the loaded rows.
   const pageSent = data?.sentimentCounts || { positive: 0, neutral: 0, negative: 0, unscored: 0 };
   const rangeLbl = { today: 'Mentions today', '7d': 'Mentions, last 7 days', '30d': 'Mentions, last 30 days', '60d': 'Mentions, last 60 days', '90d': 'Mentions, last 90 days' }[range];
@@ -458,7 +496,7 @@ export function MyData() {
     setGen(true);
     try {
       const { report, saved, savedAt } = await api('/api/reports', { method: 'POST', body: { template: 'mydata', range, campaigns: campaignIds, lang, refresh,
-        filters: { channel: f.channel, channels: f.channels.join(','), sentiment: f.sentiment, q: f.q, scope: f.scope } } });
+        filters: { channel: f.channel, channels: f.channels.join(','), sentiment: f.sentiment, q: f.q, scope: f.scope, tag: f.tag, ai: f.ai.join(',') } } });
       notify(saved
         ? { msg: `Opened the summary saved at ${new Intl.DateTimeFormat('en-GB', { timeZone: tz, hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }).format(new Date(savedAt))} for these filters.`, undo: () => genReport(true), undoLabel: 'Regenerate' }
         : { msg: 'Summary ready.' });
@@ -490,7 +528,7 @@ export function MyData() {
         <svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="color: var(--accent-text)"><path d="M3 5h18l-7 8v6l-4-2v-4z"/></svg>
         <h2 style="margin: 0; font-family: var(--font-d); font-weight: 700; font-size: 17px; letter-spacing: -0.02em">Filter</h2>
         ${active ? html`<span style="padding: 2px 8px; border-radius: 999px; background: var(--cta-soft); font-size: 11px; font-weight: 700; color: var(--accent-text); white-space: nowrap; flex: none">${active} active</span>` : null}
-        <button type="button" onClick=${() => { setQDraft(''); setCampaignIds([]); setF({ channel: 'all', channels: [], sentiment: 'all', q: '', scope: 'all', sort: 'newest', at: '' }); }} style="margin-left: auto; background: transparent; border: 0; color: var(--accent-text); font-size: 13px; font-weight: 600; padding: 6px">Reset</button>
+        <button type="button" onClick=${() => { setQDraft(''); setCampaignIds([]); setF({ channel: 'all', channels: [], sentiment: 'all', q: '', scope: 'all', sort: 'newest', at: '', tag: '', ai: [] }); }} style="margin-left: auto; background: transparent; border: 0; color: var(--accent-text); font-size: 13px; font-weight: 600; padding: 6px">Reset</button>
         <button type="button" aria-label="Collapse filters" title="Collapse filters" onClick=${() => setRailOpen(false)} style="background: transparent; border: 0; color: var(--muted); padding: 6px; display: inline-flex"><svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="18" rx="3"/><path d="M9 3v18M15 9l-2 3 2 3"/></svg></button>
       </div>
 
@@ -508,10 +546,10 @@ export function MyData() {
             <span class="sr">Search keyword</span>
             <input type="search" value=${qDraft} maxlength="200" onInput=${(e) => setQDraft(e.currentTarget.value)} placeholder="Enter your keyword" style="flex: 1; min-width: 0; background: transparent; border: 0; outline: 0; color: var(--text); font: inherit; font-size: 13px" />
           </label>
-          <div role="group" aria-label="Search scope" style="display: flex; gap: 6px">
-            ${[['all', 'All'], ['authors', 'Authors'], ['mentions', 'Mentions']].map(([k, l]) => html`<button type="button" aria-pressed=${f.scope === k} onClick=${() => set({ scope: k, q: qDraft.trim() })} style=${`height: 32px; padding: 0 14px; border-radius: 999px; border: ${f.scope === k ? '0' : '1px solid var(--border)'}; background: ${f.scope === k ? 'var(--pill-bg)' : 'transparent'}; color: ${f.scope === k ? 'var(--pill-text)' : 'var(--muted)'}; font-size: 12px; font-weight: ${f.scope === k ? 600 : 500}`}>${l}</button>`)}
+          <div role="group" aria-label="Search scope" style="display: flex; flex-wrap: wrap; gap: 6px">
+            ${[['all', 'All'], ['authors', 'Authors'], ['mentions', 'Mentions'], ['tags', 'Tags']].map(([k, l]) => html`<button type="button" aria-pressed=${f.scope === k} onClick=${() => set({ scope: k, q: qDraft.trim() })} style=${`height: 32px; padding: 0 14px; border-radius: 999px; border: ${f.scope === k ? '0' : '1px solid var(--border)'}; background: ${f.scope === k ? 'var(--pill-bg)' : 'transparent'}; color: ${f.scope === k ? 'var(--pill-text)' : 'var(--muted)'}; font-size: 12px; font-weight: ${f.scope === k ? 600 : 500}`}>${l}</button>`)}
           </div>
-          <p style="margin: 0; font-size: 11px; line-height: 1.5; color: var(--label)">Keywords are combined with OR. Use quotation marks for a phrase, for example "very good". Press Enter to search.</p>
+          <p style="margin: 0; font-size: 11px; line-height: 1.5; color: var(--label)">Keywords are combined with OR. Use quotation marks for a phrase, for example "very good". Wildcards: * stands for any letters (elec* finds electric, electrification), ? for exactly one (c?r finds car); a word with a wildcard matches whole words. Tags searches the AI tags (names, places, products and what is in the picture) for whole words, so "car" finds "car" and "sports car"; All includes them too. Press Enter to search.</p>
         </form>
       </${RailSection}>
 
@@ -550,6 +588,10 @@ export function MyData() {
           <div style="font-size: 12px; color: var(--muted); margin-bottom: 6px">Your tags</div>
           <div style="display: flex; flex-wrap: wrap; gap: 6px">${ownTags.map((x) => { const on = f.tag === x.id; return html`<button type="button" aria-pressed=${on} onClick=${() => set({ tag: on ? '' : x.id })} style=${`height: 30px; padding: 0 12px; border-radius: 999px; border: 1px solid ${on ? 'var(--accent-text)' : 'var(--border)'}; background: ${on ? 'var(--cta-soft)' : 'transparent'}; color: ${on ? 'var(--accent-text)' : 'var(--muted)'}; font-size: 12px; font-weight: 600`}>${x.name}</button>`; })}</div>
         </div>` : null}
+      </${RailSection}>
+
+      <${RailSection} id="aitags" title="AI tags" extra=${f.ai.length ? html`<span style="padding: 2px 8px; border-radius: 999px; background: var(--cta-soft); color: var(--accent-text); font-size: 11px; font-weight: 700">${f.ai.length}</span>` : null}>
+        <${AiTagFilter} range=${range} campaignIds=${campaignIds} value=${f.ai} onChange=${(ai) => set({ ai })} />
       </${RailSection}>
       ${data ? html`<div style="text-align: center; font-size: 12px; color: var(--label)">${fmtN(data.total)} ${data.total === 1 ? 'entry' : 'entries'}</div>` : null}
     </aside>` : html`<button type="button" class="glass rail-float rail-collapsed" aria-expanded="false" aria-label=${`Open filters${active ? `, ${active} active` : ''}`} onClick=${() => setRailOpen(true)} style="flex: none; width: 52px; min-height: 220px; border-radius: 22px; border-color: var(--cta-soft); color: var(--text); padding: 14px 0; display: flex; flex-direction: column; align-items: center; gap: 12px; position: sticky; top: 16px">
@@ -592,14 +634,15 @@ export function MyData() {
       </div>` : null}
       <div style="display: flex; flex-wrap: wrap; align-items: center; gap: 8px 10px; padding: 0 4px">
         ${rows.length ? html`<label style="display: inline-flex; align-items: center; gap: 8px; font-size: 13px; color: var(--muted); margin-right: 6px"><input type="checkbox" checked=${allSel} onChange=${() => setSel(allSel ? [] : rows.map((m) => m.id))} style="width: 16px; height: 16px; margin: 0; accent-color: var(--cta)" />Select all</label>` : null}
-        <span class="glass" style=${glassBtn}><span style="color: var(--label)">Sort by</span> ${{ newest: 'Time', oldest: 'Time', reach: 'Reach', engagement: 'Engagement' }[f.sort]} ${CHEV}
-          <select aria-label="Sort by" value=${f.sort === 'oldest' ? 'newest' : f.sort} onChange=${(e) => set({ sort: e.currentTarget.value })} style=${selectOverlay}><option value="newest">Time</option><option value="reach">Reach</option><option value="engagement">Engagement</option></select></span>
+        <span class="glass" style=${glassBtn}><span style="color: var(--label)">Sort by</span> ${{ newest: 'Time', oldest: 'Time', reach: 'Reach', engagement: 'Engagement', confidence_low: 'Sentiment confidence', confidence_high: 'Sentiment confidence' }[f.sort]} ${CHEV}
+          <select aria-label="Sort by" value=${f.sort === 'oldest' ? 'newest' : f.sort === 'confidence_high' ? 'confidence_low' : f.sort} onChange=${(e) => set({ sort: e.currentTarget.value })} style=${selectOverlay}><option value="newest">Time</option><option value="reach">Reach</option><option value="engagement">Engagement</option><option value="confidence_low">Sentiment confidence</option></select></span>
+        ${f.sort.startsWith('confidence') ? html`<button type="button" class="glass" onClick=${() => set({ sort: f.sort === 'confidence_low' ? 'confidence_high' : 'confidence_low' })} title="Lowest first shows the labels most worth checking" style=${glassBtn}>${f.sort === 'confidence_low' ? 'Lowest first' : 'Highest first'} ${CHEV}</button>` : null}
         ${f.sort === 'newest' || f.sort === 'oldest' ? html`<button type="button" class="glass" onClick=${() => set({ sort: f.sort === 'newest' ? 'oldest' : 'newest' })} style=${glassBtn}>${f.sort === 'newest' ? 'Newest' : 'Oldest'} ${CHEV}</button>` : null}
         ${inf.total > inf.startTotal ? html`<button type="button" onClick=${() => { window.scrollTo(0, 0); reload(); }} style="margin-left: auto; height: 32px; padding: 0 14px; border-radius: 999px; border: 0; background: var(--cta-soft); color: var(--accent-text); font-size: 12px; font-weight: 700">${fmtN(inf.total - inf.startTotal)} new · Show newest</button>` : null}
       </div>
       <${SelectionBar} posts=${rows.filter((m) => sel.includes(m.id))} actions=${actions} onNoise=${noise} onExclude=${() => setExMany(rows.filter((m) => sel.includes(m.id)))} onClear=${() => setSel([])} />
 
-      ${error ? html`<${ErrorBox} error=${error} onRetry=${reload} />` : loading && !data ? html`<${Loading} />` : !rows.length ? html`<${Empty} title=${t.noData} body="Change the filters, the period or the campaigns." />` : view === 'gallery' ? html`<div style="display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 230px), 1fr)); gap: 14px">${rows.map((m) => html`<${GalleryCard} m=${m} q=${f.q} on=${m.id === openId} onPick=${() => openPost(m.id === openId ? null : m.id)} checked=${sel.includes(m.id)} onCheck=${() => toggle(m.id)} />`)}</div>` : rows.map((m) => {
+      ${error ? html`<${ErrorBox} error=${error} onRetry=${reload} />` : loading && !data ? html`<${Loading} />` : !rows.length ? html`<${Empty} title=${t.noData} body="Change the filters, the period or the campaigns." />` : view === 'gallery' ? html`<div style="display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 230px), 1fr)); gap: 14px">${rows.map((m) => html`<${GalleryCard} m=${m} q=${f.q} tq=${tagQ} on=${m.id === openId} onPick=${() => openPost(m.id === openId ? null : m.id)} checked=${sel.includes(m.id)} onCheck=${() => toggle(m.id)} onSentiment=${setSentFor} />`)}</div>` : rows.map((m) => {
         const tone = SENT_TONE[m.sentiment] || SENT_TONE.null;
         const camps = campsOf(m, campaigns);
         // Clicking a row (not one of its links, buttons or the checkbox) opens it in the detail panel.
@@ -620,7 +663,7 @@ export function MyData() {
             ${safeUrl(m.url) ? html`<a href=${safeUrl(m.url)} target="_blank" rel="noopener noreferrer" style="display: flex; align-items: center; gap: 6px; font-size: 12px; color: var(--info-text); min-width: 0">
               <svg aria-hidden="true" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="flex: none"><path d="M10 13a5 5 0 0 0 7.5.5l3-3a5 5 0 0 0-7-7l-1.7 1.7"/><path d="M14 11a5 5 0 0 0-7.5-.5l-3 3a5 5 0 0 0 7 7l1.7-1.7"/></svg>
               <span style="overflow: hidden; text-overflow: ellipsis; white-space: nowrap">${m.url}</span></a>` : null}
-            ${m.type || m.ownTags ? html`<div style="display: flex; flex-wrap: wrap; gap: 6px; margin-top: 2px">${m.type ? html`<span style="padding: 3px 10px; border-radius: 999px; background: var(--chip); color: var(--muted); font-size: 11px; font-weight: 600">${m.type}</span>` : null}${(m.ownTags || []).map((x) => html`<span style="padding: 3px 10px; border-radius: 999px; background: var(--cta-soft); color: var(--accent-text); font-size: 11px; font-weight: 700">${x}</span>`)}</div>` : null}
+            ${m.type || m.ownTags || m.aiTags ? html`<div style="display: flex; flex-wrap: wrap; gap: 6px; margin-top: 2px">${m.type ? html`<span style="padding: 3px 10px; border-radius: 999px; background: var(--chip); color: var(--muted); font-size: 11px; font-weight: 600">${m.type}</span>` : null}${(m.ownTags || []).map((x) => html`<span style="padding: 3px 10px; border-radius: 999px; background: var(--cta-soft); color: var(--accent-text); font-size: 11px; font-weight: 700">${x}</span>`)}<${AiTags} m=${m} max=${5} q=${tagQ} /></div>` : null}
           </div>
           <div style="flex: 0 0 184px; display: flex; flex-direction: column; gap: 10px">
             <div>
@@ -629,7 +672,7 @@ export function MyData() {
             </div>
             <div>
               <div style="font-size: 11px; color: var(--label); margin-bottom: 4px">${t.sentiment}</div>
-              <span style=${`height: 32px; padding: 0 12px; border-radius: 999px; background: ${tone[0]}; color: ${tone[1]}; font-size: 12px; font-weight: 700; display: inline-flex; align-items: center`}>${m.sentiment ? t[m.sentiment] : '–'}</span>
+              <${SentimentButton} m=${m} t=${t} onOpen=${setSentFor} style=${`height: 32px; padding: 0 10px 0 12px; border-radius: 999px; background: ${tone[0]}; color: ${tone[1]}; font-size: 12px; font-weight: 700`} />
             </div>
           </div>
           <dl style="flex: 1 1 264px; max-width: 300px; margin: 0; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px 8px; border-left: 1px solid var(--border); padding-left: 16px; box-sizing: border-box">
@@ -653,10 +696,11 @@ export function MyData() {
         </div>` : null}
       ${data?.meta?.complete && data.meta.syncedAt ? html`<p style="margin: 0; font-size: 12px; color: var(--label)">Data: DXT360 My Data, synced ${new Intl.DateTimeFormat('en-GB', { timeZone: tz, hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }).format(new Date(data.meta.syncedAt))} ${tz === 'Asia/Jakarta' ? 'WIB' : tz}.</p>` : null}
     </section>
-    ${openM ? html`<${Detail} m=${openM} q=${f.q} onClose=${() => openPost(null)} onNoise=${() => { noise([openM.id]); openPost(null); }} onExclude=${() => setExFor(openM)} actions=${actions} rev=${rev} />` : null}
+    ${openM ? html`<${Detail} m=${openM} q=${f.q} tq=${tagQ} onClose=${() => openPost(null)} onNoise=${() => { noise([openM.id]); openPost(null); }} onExclude=${() => setExFor(openM)} actions=${actions} rev=${rev} onSentiment=${setSentFor} />` : null}
   </div>
   ${menu ? html`<${RowMenu} at=${menu.at} label=${`Actions for post by ${menu.m.author}`} items=${menuItems(menu.m)} onClose=${() => setMenu(null)} />` : null}
   ${actions.dialog}
   ${exMany ? html`<${ExcludeManyDialog} posts=${exMany} onClose=${() => setExMany(null)} onDone=${afterExcludeMany} />` : null}
-  ${exFor ? html`<${ExcludeDialog} mention=${exFor} onClose=${() => setExFor(null)} onDone=${afterExclude} />` : null}`;
+  ${exFor ? html`<${ExcludeDialog} mention=${exFor} onClose=${() => setExFor(null)} onDone=${afterExclude} />` : null}
+  ${sentFor ? html`<${SentimentDialog} m=${sentFor} onClose=${() => setSentFor(null)} onSaved=${(s, verified) => { inf.patch(new Map([[sentFor.id, { sentiment: s, verified: verified || undefined }]])); setRev((n) => n + 1); }} />` : null}`;
 }

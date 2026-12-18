@@ -1,7 +1,7 @@
 // Comparison view: every campaign side by side on volume (voice), engagement, sentiment and channel mix, for the
 // current period and for the same stretch of the previous period (e.g. the last 7 days up to now, against the
 // 7 days before that up to the same time), plus per-hour or per-day series so both periods fit on one chart.
-import { zonedParts, RANGES } from './analytics.mjs';
+import { zonedSlot, RANGES } from './analytics.mjs';
 
 const tsOf = (m) => (m.publishedAt ? Math.floor(Date.parse(m.publishedAt) / 1000) : 0);
 
@@ -41,28 +41,26 @@ export function comparePeriods({ items, campaigns, range, tz, bounds }) {
   // Time series: buckets of the current period, and the previous period shifted onto the same positions.
   const hourly = range === 'today';
   const shift = days * 86400;
-  const keyOf = (t) => { const p = zonedParts(t * 1000, tz); return hourly ? p.hour : p.date; };
+  const keyOf = (t) => { const p = zonedSlot(t * 1000, tz); return hourly ? p.hour : p.date; };
   const keys = [];
-  if (hourly) { const last = zonedParts(curEnd * 1000, tz).hour; for (let h = 0; h <= last; h++) keys.push(h); }
-  else for (let t = curStart; t <= curEnd; t += 86400) keys.push(zonedParts(t * 1000, tz).date);
+  if (hourly) { const last = zonedSlot(curEnd * 1000, tz).hour; for (let h = 0; h <= last; h++) keys.push(h); }
+  else for (let t = curStart; t <= curEnd; t += 86400) keys.push(zonedSlot(t * 1000, tz).date);
   const idx = new Map(keys.map((k, i) => [k, i]));
   const blank = () => keys.map(() => ({ mentions: 0, engagement: 0, positive: 0, negative: 0 }));
-  const series = (list, offset, pick) => {
-    const out = blank();
+  const add = (b, m) => { b.mentions++; b.engagement += m.metrics?.engagement || 0; if (m.sentiment === 'positive') b.positive++; else if (m.sentiment === 'negative') b.negative++; };
+  // One pass per period: a post counts in the total and in every compared campaign it belongs to.
+  const series = (list, offset) => {
+    const total = blank(), by = new Map(rows.map((r) => [r.id, blank()]));
     for (const m of list) {
-      if (!pick(m)) continue;
-      const i = idx.get(keyOf(tsOf(m) + offset));
-      if (i === undefined) continue;
-      const b = out[i]; b.mentions++; b.engagement += m.metrics?.engagement || 0;
-      if (m.sentiment === 'positive') b.positive++; else if (m.sentiment === 'negative') b.negative++;
+      const i = idx.get(keyOf(tsOf(m) + offset)); if (i === undefined) continue;
+      add(total[i], m); for (const id of m.campaignIds) { const s = by.get(id); if (s) add(s[i], m); }
     }
-    return out;
+    return { total, by };
   };
-  const all = () => true;
+  const now = series(cur, 0), before = series(prev, shift);
   const trend = {
-    unit: hourly ? 'hour' : 'day', keys,
-    total: { cur: series(cur, 0, all), prev: series(prev, shift, all) },
-    byCampaign: rows.map((r) => { const pick = (m) => m.campaignIds.includes(r.id); return { id: r.id, cur: series(cur, 0, pick), prev: series(prev, shift, pick) }; }),
+    unit: hourly ? 'hour' : 'day', keys, total: { cur: now.total, prev: before.total },
+    byCampaign: rows.map((r) => ({ id: r.id, cur: now.by.get(r.id), prev: before.by.get(r.id) })),
   };
   return {
     rows, trend,

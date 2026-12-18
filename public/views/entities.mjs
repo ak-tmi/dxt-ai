@@ -2,14 +2,14 @@
 // engagement and shown by count or by sentiment; plus a word cloud of objects seen in post images.
 // Figures cover the posts tagged so far, and the page says how many that is.
 import { html, fmtCredits, useApp, useData, qs, fmtN, fmtCompact, useState, useEffect, useRef, useNarrow } from '../lib.mjs';
-import { Loading, ErrorBox, Empty, DataNote } from '../components.mjs';
+import { Loading, ErrorBox, Empty, DataNote, ENTITY_GROUP } from '../components.mjs';
 import { FilterBar, DashTabs } from '../header.mjs';
 import { WordCloud } from './wordcloud.mjs';
 
 const H1 = 'margin: 0; font-family: var(--font-d); font-weight: 800; font-size: 36px; letter-spacing: -0.025em; line-height: 1.15';
 const H2 = 'margin: 0; font-family: var(--font-d); font-weight: 700; font-size: 17px; letter-spacing: -0.02em';
 const CARD = 'border-radius: 20px; padding: 18px; min-width: 0; display: flex; flex-direction: column; gap: 14px';
-const GROUP_COLOR = { EVENT: '#F0A63A', GROUP: '#B08CFF', LOCATION: '#3FC1C9', ORGANIZATION: '#7584FF', PERSON: '#E46DB5', PRODUCT: '#00B400', WORK_OF_ART: '#D9822B', MONEY: '#7FB069', MISC: '#8A93A8' };
+const GROUP_COLOR = Object.fromEntries(Object.entries(ENTITY_GROUP).map(([k, [, c]]) => [k, c]));
 const signed = (v) => `${v > 0 ? '+' : v < 0 ? '−' : ''}${Math.abs(v).toFixed(1)}`;
 
 // Squarified treemap on a 100 × 100 box; tiles come back as percentages.
@@ -43,7 +43,7 @@ function Coverage({ c, tagging, range, what }) {
     ${c.total && c.tagged >= c.total ? `Based on all ${fmtN(c.total)} ${what} in this period.` : `Based on ${fmtN(c.tagged)} of ${fmtN(c.total)} ${what} tagged so far (${pct}%).`}
     ${!tagging || c.tagged >= c.total ? '' : !tagging.enabled ? html` AI tagging is switched off. <a href="/setup#tagging" style="color: var(--accent-text); font-weight: 600">Turn it on in Setup</a>.`
       : tagging.error ? html` <span style="color: var(--neg-text)">Tagging stopped: ${tagging.error}.</span>`
-      : tagging.capReached ? html` Tagging stopped at its limit of ${fmtCredits(tagging.capUsd)}. <a href="/setup#tagging" style="color: var(--accent-text); font-weight: 600">Raise it in Setup</a>.`
+      : tagging.capReached ? html` Tagging is paused: your AI credits are used up. Raise the allowance from the credits gauge in the header.`
       : beyond ? html` Tagging covers ${tagging.window === 'today' ? 'today' : `the last ${tagging.window === '7d' ? 7 : 30} days`}; older posts in this period are not tagged. <a href="/setup#tagging" style="color: var(--accent-text); font-weight: 600">Change in Setup</a>.`
       : tagging.running ? html` <span class="spinner" style="display: inline-block; vertical-align: -2px; width: 11px; height: 11px; border-width: 1.5px"></span> Tagging the rest now.` : ''}
   </p>`;

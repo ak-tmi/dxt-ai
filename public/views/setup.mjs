@@ -1,12 +1,16 @@
 // Setup: connection, campaigns, plan and quota, and the AI that reads posts (tagging, noise, sentiment). A box shows
 // its current state and opens that function on its own. Settings that belong to one page are reached from that page
 // (report templates from Reports, programmes from Video news, live lookup from My Data); their addresses still open here.
-// Secrets are entered in the terminal (npm run setup), never in the browser.
+// Saved secrets are only ever shown redacted. The DXT360 key can be changed here by an admin (connection.mjs); the other
+// keys are entered in the terminal (npm run setup).
 import { html, useApp, useData, fmtN, fmtCredits, creditsNumber, api, useState, useEffect } from '../lib.mjs';
-import { CampTag } from '../components.mjs';
+import { CampTag, Loading } from '../components.mjs';
 import { LookupSettings } from './postactions.mjs';
 import { ReportTemplates } from './templates.mjs';
 import { Check } from './checks.mjs';
+import { AiModels } from './models.mjs';
+import { DxtKey } from './connection.mjs';
+import { Uploads } from './uploads.mjs';
 import { ApiKeys, Mcp, Webhooks, Quota, Tagging, VideoProgrammes, Lemon8Source, useQuota, quotaChanged } from './integrations.mjs';
 
 const H2 = 'margin: 0; font-family: var(--font-d); font-weight: 700; font-size: 19px; letter-spacing: -0.02em';
@@ -34,10 +38,15 @@ export function Setup() {
   const [open, setOpen] = useState(fromHash);
   useEffect(() => { const on = () => setOpen(fromHash()); addEventListener('popstate', on); addEventListener('hashchange', on); return () => { removeEventListener('popstate', on); removeEventListener('hashchange', on); }; }, []);
   const go = (id) => { history.pushState(null, '', id ? `/setup#${id}` : '/setup'); setOpen(id); scrollTo(0, 0); };
+  // Wide screens show the list and the open part side by side (the first part when none is chosen); narrow screens
+  // show the list of boxes, and a chosen part on its own page.
+  const wideQ = '(min-width: 960px)';
+  const [wide, setWide] = useState(() => matchMedia(wideQ).matches);
+  useEffect(() => { const m = matchMedia(wideQ), on = () => setWide(m.matches); m.addEventListener('change', on); return () => m.removeEventListener('change', on); }, []);
   // The state line on each box (read again whenever the boxes come back into view).
-  const q = useQuota(), tg = useData('/api/tagging'), ns = useData('/api/checks/noise'), sn = useData('/api/checks/sentiment'), tags = useData('/api/checks/tags'), wh = useData('/api/webhooks'), ky = useData('/api/keys');
-  useEffect(() => { if (open === null) { tg.reload(); ns.reload(); sn.reload(); tags.reload(); q.reload(); wh.reload(); ky.reload(); } }, [open]);
-  if (!status) return null;
+  const q = useQuota(), tg = useData('/api/tagging'), ns = useData('/api/checks/noise'), sn = useData('/api/checks/sentiment'), tags = useData('/api/checks/tags'), wh = useData('/api/webhooks'), ky = useData('/api/keys'), md = useData('/api/ai/models'), up = useData('/api/uploads');
+  useEffect(() => { if (open === null) { tg.reload(); ns.reload(); sn.reload(); tags.reload(); q.reload(); wh.reload(); ky.reload(); md.reload(); } }, [open]);
+  if (!status) return html`<${Loading} />`;
   // Brand roles: one own brand (more allowed for sub-brands), any number of competitors, the rest are topics.
   const setRole = async (id, role) => {
     const own = campaigns.filter((c) => c.role === 'own' && c.id !== id).map((c) => c.id);
@@ -67,8 +76,9 @@ export function Setup() {
   // Each setup function is one of these blocks; the page shows them as boxes and opens one at a time.
   const connections = html`<section id="connections" class="glass" aria-labelledby="c-h" style="border-radius: 22px; padding: 20px; display: flex; flex-wrap: wrap; gap: 20px; align-items: flex-start">
     <div style="flex: 1 1 420px; min-width: 0; display: flex; flex-direction: column; gap: 12px">
-      <div><h2 id="c-h" style=${H2}>${t.connection}</h2><p style=${SUB}>The server calls DXT360 and the AI service; the browser never sees the keys.</p></div>
-      ${conn(status.dxt360.configured, 'DXT360 data API', status.dxt360.configured ? `Login and app code in ${SRC[status.dxt360.source] || 'a secure store'}.` : 'Needs the DXT360 API username, password and app code.')}
+      <div><h2 id="c-h" style=${H2}>${t.connection}</h2><p style=${SUB}>The server calls DXT360 and the AI service; the browser only ever sees them redacted.</p></div>
+      ${conn(status.dxt360.configured, 'DXT360 data API', status.dxt360.configured ? `Login and API key in ${SRC[status.dxt360.source] || 'a secure store'}.` : 'Needs the DXT360 API username, password and API key.')}
+      <${DxtKey} />
       ${conn(status.openrouter.configured, 'AI service', status.openrouter.configured ? `Key in ${SRC[status.openrouter.source] || 'a secure store'}.` : 'Needs an AI key for summaries, the agent and reports.')}
       <form onSubmit=${saveName} style="display: flex; flex-wrap: wrap; align-items: flex-end; gap: 8px; padding: 14px; border-radius: 16px; background: var(--surface2); border: 1px solid var(--border)">
         <label style="flex: 1 1 240px; min-width: 0; display: flex; flex-direction: column; gap: 4px; font-size: 12px; color: var(--muted)">Account name (shown in the header)
@@ -108,9 +118,11 @@ export function Setup() {
     ['connections', t.connection, 'The data service, the AI service and the account name', `${connected} of 2 connected${status.account?.name ? ` · ${status.account.name}` : ''}`, connected === 2 ? 'ok' : 'warn', icon(html`<path d="M9 7H7a5 5 0 0 0 0 10h2M15 7h2a5 5 0 0 1 0 10h-2M8 12h8"/>`), connections],
     ['campaigns', t.campaigns, 'Your brand, competitors and topics; remove or restore a campaign', `${fmtN(campaigns.length)} campaigns · ${owned} own brand, ${comp} ${comp === 1 ? 'competitor' : 'competitors'}`, owned ? 'ok' : 'warn', icon(html`<path d="M4 20V10M10 20V4M16 20v-7M22 20H2"/>`), campaignsBox],
     ['quota', 'Plan and quota', 'Messages held and campaigns against your plan', q.data ? `${q.data.messages.percent}% of messages · ${q.data.campaigns.used} of ${q.data.campaigns.limit} campaigns` : '…', q.data?.messages?.full ? 'warn' : 'ok', icon(html`<circle cx="12" cy="12" r="9"/><path d="M12 3v9l6 4"/>`), html`<${Quota} />`],
-    ['tagging', 'AI tagging', 'Names, places and products in posts, objects in pictures, and tags of your own', tg.data?.entities ? `${tg.data.enabled ? 'On' : 'Off'} · ${creditsNumber(tg.data.spentUsd)} of ${fmtCredits(tg.data.capUsd)} used${tags.data?.items.length ? ` · ${own(tags.data.items.length, 'tag')}` : ''}` : '…', tg.data?.enabled ? 'ok' : 'off', icon(html`<path d="M3 12l9-9h8v8l-9 9z"/><circle cx="16" cy="8" r="1.5"/>`), html`<${Tagging} /><${Check} job="tags" />`],
+    ['tagging', 'AI tagging', 'Names, places and products in posts, objects in pictures, and tags of your own', tg.data?.entities ? `${tg.data.enabled ? 'On' : 'Off'} · ${fmtCredits(tg.data.spentUsd)} used${tags.data?.items.length ? ` · ${own(tags.data.items.length, 'tag')}` : ''}` : '…', tg.data?.enabled ? 'ok' : 'off', icon(html`<path d="M3 12l9-9h8v8l-9 9z"/><circle cx="16" cy="8" r="1.5"/>`), html`<${Tagging} /><${Check} job="tags" />`],
     ['noise', 'AI Noise', 'Rules for posts that should leave your data: other languages, prohibited themes, sellers, job ads, and your own', ns.data ? `${ns.data.enabled ? 'On' : 'Off'} · ${fmtN(rules)} ${rules === 1 ? 'rule' : 'rules'}` : '…', ns.data?.enabled ? 'ok' : 'off', icon(html`<circle cx="12" cy="12" r="9"/><path d="m5.7 5.7 12.6 12.6"/>`), html`<${Check} job="noise" />`],
-    ['sentiment', 'AI sentiment analysis', 'Use the default sentiment, or label posts by your own instructions', sn.data ? (chosen ? `Your prompt: ${chosen.name}` : 'Default') : '…', 'ok', icon(html`<circle cx="12" cy="12" r="9"/><path d="M8.5 14.5a4.5 4.5 0 0 0 7 0M9 9.5h.01M15 9.5h.01"/>`), html`<${Check} job="sentiment" />`],
+    ['sentiment', 'Sentiment analysis', 'DXT360\'s sentiment, your brand\'s perspective, or your own instructions', sn.data ? (chosen ? (chosen.standard ? chosen.name : `Your prompt: ${chosen.name}`) : 'Default (DXT360)') : '…', 'ok', icon(html`<circle cx="12" cy="12" r="9"/><path d="M8.5 14.5a4.5 4.5 0 0 0 7 0M9 9.5h.01M15 9.5h.01"/>`), html`<${Check} job="sentiment" />`],
+    ['models', 'AI models', 'Which model does each AI task, what it costs, and the option to pick another', md.data ? (() => { const n = md.data.tasks.filter((x) => x.changed).length; return `${md.data.tasks.length} tasks · ${n ? `${n} changed` : 'all on defaults'}`; })() : '…', 'ok', icon(html`<rect x="5" y="5" width="14" height="14" rx="3"/><path d="M9 9h6v6H9zM9 2v3M15 2v3M9 19v3M15 19v3M2 9h3M2 15h3M19 9h3M19 15h3"/>`), html`<${AiModels} />`],
+    ['upload', 'Upload content', 'Add posts by hand from links or a CSV / Excel file, up to 500 rows at a time', up.data ? (() => { const run = up.data.uploads.filter((u) => u.status === 'queued' || u.status === 'running').length; return run ? `${fmtN(run)} ${run === 1 ? 'upload' : 'uploads'} in the queue` : up.data.uploads.length ? `${fmtN(up.data.uploads.length)} ${up.data.uploads.length === 1 ? 'upload' : 'uploads'} · last ${up.data.uploads[0].status === 'done' ? 'finished' : up.data.uploads[0].status}` : 'Nothing uploaded yet'; })() : '…', up.data?.uploads.length ? 'ok' : 'off', icon(html`<path d="M12 16V4M7 9l5-5 5 5"/><path d="M4 16v3a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-3"/>`), html`<${Uploads} />`],
     ['webhooks', 'Webhooks', 'A signed message to your own address when mentions arrive, turn negative or spike', wh.data ? (hooks ? `${fmtN(hooks)} ${hooks === 1 ? 'webhook' : 'webhooks'}${last ? ` · last delivery ${last.error ? 'failed' : 'arrived'}` : ''}` : 'None yet') : '…', !hooks ? 'off' : last?.error ? 'warn' : 'ok', icon(html`<path d="M13 2 4 14h7l-1 8 9-12h-7z"/>`), html`<${Webhooks} />`],
     ['mcp', 'MCP', 'Connect an AI tool to your campaign data and ask it questions there', ky.data ? (keys ? `${fmtN(keys)} ${keys === 1 ? 'key' : 'keys'}` : 'No key yet') : '…', keys ? 'ok' : 'off', icon(html`<path d="M9 2v6M15 2v6M6 8h12v3a6 6 0 0 1-12 0zM12 17v5"/>`), html`<${Mcp} />`],
   ];
@@ -123,23 +135,44 @@ export function Setup() {
   const other = ELSEWHERE.find((b) => b[0] === open);
   if (other) return html`<nav aria-label="Breadcrumb"><a class="btn" href=${other[2]} style="display: inline-flex; align-items: center; gap: 6px">← ${{ '/reports': 'Reports', '/my-data': 'My Data', '/dashboards/video-news': 'Video news' }[other[2]] || 'All setup'}</a></nav>${other[3]}`;
   const cur = BOXES.find((b) => b[0] === open);
+  if (wide) {
+    const shown = cur || BOXES[0];
+    return html`
+    <div style="display: flex; align-items: baseline; flex-wrap: wrap; gap: 6px 14px; margin-bottom: 14px">
+      <h1 style="margin: 0; font-family: var(--font-d); font-weight: 800; font-size: 30px; letter-spacing: -0.025em; line-height: 1.15">${t.setup}</h1>
+      ${st.error ? html`<span style="font-size: 13px; font-weight: 600; color: var(--neg-text)">Last DXT360 sync failed: ${st.error}</span>` : null}
+    </div>
+    <div class="setup-split">
+      <nav aria-label="Setup functions" class="glass setup-rail">
+        ${BOXES.map(([id, title, about, state, tone, ic]) => html`
+        <button type="button" class=${`setup-item${id === shown[0] ? ' on' : ''}`} aria-current=${id === shown[0] ? 'page' : null} onClick=${() => go(id)} title=${about} aria-label=${`${title}: ${state}`}>
+          <span aria-hidden="true" class="setup-ic">${ic}</span>
+          <span style="min-width: 0; display: flex; flex-direction: column; gap: 2px">
+            <span style="font-weight: 700; font-size: 14px; line-height: 1.25">${title}</span>
+            <span style=${`display: flex; align-items: baseline; gap: 6px; font-size: 11.5px; line-height: 1.3; font-weight: 600; color: ${TONE[tone]}`}><i aria-hidden="true" style=${`flex: none; width: 6px; height: 6px; border-radius: 999px; background: ${TONE[tone]}; transform: translateY(-1px)`}></i><span style="min-width: 0">${state}</span></span>
+          </span>
+        </button>`)}
+      </nav>
+      <div style="min-width: 0; display: flex; flex-direction: column; gap: 16px">${shown[6]}</div>
+    </div>`;
+  }
   if (cur) return html`
     <nav aria-label="Breadcrumb" style="display: flex; flex-wrap: wrap; align-items: center; gap: 10px">
-      <button type="button" class="btn" onClick=${() => go(null)} style="display: inline-flex; align-items: center; gap: 6px"><svg aria-hidden="true" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M19 12H5M11 6l-6 6 6 6"/></svg>All setup</button>
+      <button type="button" class="btn" onClick=${() => go(null)} style="display: inline-flex; align-items: center; gap: 6px"><svg aria-hidden="true" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M15 6l-6 6 6 6"/></svg>All setup</button>
       <span style="font-size: 13px; color: var(--muted)">${t.setup} / <b style="color: var(--text)">${cur[1]}</b></span>
     </nav>
     ${cur[6]}`;
   return html`${head}
-  <div role="list" aria-label="Setup functions" style="display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 290px), 1fr)); gap: 14px">
+  <div role="list" aria-label="Setup functions" class="setup-grid">
     ${BOXES.map(([id, title, about, state, tone, ic]) => html`<div role="listitem" style="display: flex">
-      <button type="button" class="glass" onClick=${() => go(id)} aria-label=${`${title}: ${state}. Open`} style="flex: 1; min-width: 0; text-align: left; border-radius: 20px; padding: 18px; display: flex; flex-direction: column; gap: 12px; color: var(--text); cursor: pointer">
-        <span style="display: flex; align-items: center; gap: 12px">
-          <span aria-hidden="true" style="flex: none; width: 42px; height: 42px; border-radius: 14px; background: var(--cta-soft); color: var(--accent-text); display: inline-flex; align-items: center; justify-content: center">${ic}</span>
-          <span style="flex: 1; min-width: 0; font-family: var(--font-d); font-weight: 700; font-size: 17px; letter-spacing: -0.02em">${title}</span>
-          <svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" style="flex: none; color: var(--label)"><path d="M9 6l6 6-6 6"/></svg>
+      <button type="button" class="glass setup-box" onClick=${() => go(id)} aria-label=${`${title}: ${state}. Open`} title=${about}>
+        <span style="display: flex; align-items: center; gap: 10px">
+          <span aria-hidden="true" style="flex: none; width: 34px; height: 34px; border-radius: 11px; background: var(--cta-soft); color: var(--accent-text); display: inline-flex; align-items: center; justify-content: center">${ic}</span>
+          <span style="flex: 1; min-width: 0; font-family: var(--font-d); font-weight: 700; font-size: 15.5px; letter-spacing: -0.02em; line-height: 1.2">${title}</span>
+          <svg aria-hidden="true" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" style="flex: none; color: var(--label)"><path d="M9 6l6 6-6 6"/></svg>
         </span>
-        <span style="font-size: 13px; line-height: 1.45; color: var(--muted); flex: 1">${about}</span>
-        <span style=${`display: inline-flex; align-items: center; gap: 8px; font-size: 12px; font-weight: 700; font-variant-numeric: tabular-nums; color: ${TONE[tone]}`}><i aria-hidden="true" style=${`width: 8px; height: 8px; border-radius: 999px; background: ${TONE[tone]}`}></i>${state}</span>
+        <span class="setup-about">${about}</span>
+        <span style=${`display: flex; align-items: baseline; gap: 7px; font-size: 12px; line-height: 1.35; font-weight: 700; font-variant-numeric: tabular-nums; color: ${TONE[tone]}; min-width: 0`}><i aria-hidden="true" style=${`flex: none; width: 7px; height: 7px; border-radius: 999px; background: ${TONE[tone]}; transform: translateY(-1px)`}></i><span style="min-width: 0">${state}</span></span>
       </button></div>`)}
   </div>`;
 }

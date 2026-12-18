@@ -1,45 +1,71 @@
-// Sign-in page. One shared account gates the app's pages. While the built-in preview credentials are in use the
-// page shows them (and can fill them in), so a reviewer can get in; with your own credentials set it does not.
-import { html, api, useState } from '../lib.mjs';
+// Sign-in page: a slow picture of what the product does (posts from every channel circling the brand) beside the form.
+// All movement is CSS (styles.css, "Sign-in"), only moves and fades, and stops for people who ask for less motion.
+// With LOGIN_PREVIEW=1 the page shows the default user (and can fill it in), so a reviewer can get in.
+import { html, api, pref, useState, useEffect } from '../lib.mjs';
 
-const INPUT = 'height: 46px; padding: 0 14px; border-radius: 14px; border: 1px solid var(--border); background: var(--surface2); color: var(--text); font: inherit; font-size: 15px; width: 100%; box-sizing: border-box';
-const LABEL = 'display: flex; flex-direction: column; gap: 6px; font-size: 13px; font-weight: 600; color: var(--muted)';
+const ic = (d, size = 20) => html`<svg aria-hidden="true" width=${size} height=${size} viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">${d}</svg>`;
+const G = {
+  chat: html`<path d="M21 12a8 8 0 0 1-8 8H4l2-3a8 8 0 1 1 15-5z"/>`, photo: html`<rect x="3" y="5" width="18" height="14" rx="3"/><path d="m4 17 5-5 4 4 3-3 4 4"/>`,
+  play: html`<rect x="3" y="5" width="18" height="14" rx="4"/><path d="m10.5 9 4.5 3-4.5 3z"/>`, news: html`<path d="M4 5h13v14H6a2 2 0 0 1-2-2zM17 9h3v8a2 2 0 0 1-2 2M7 9h7M7 13h7M7 16h4"/>`,
+  heart: html`<path d="M12 20s-7-4.4-7-10a4 4 0 0 1 7-2.6A4 4 0 0 1 19 10c0 5.6-7 10-7 10z"/>`, mic: html`<rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/>`,
+  share: html`<circle cx="6" cy="12" r="2.5"/><circle cx="17" cy="6" r="2.5"/><circle cx="17" cy="18" r="2.5"/><path d="m8.3 10.8 6.5-3.6M8.3 13.2l6.5 3.6"/>`,
+  eye: html`<path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/>`, eyeOff: html`<path d="M4 4l16 16M9.9 5.2A10 10 0 0 1 12 5c6.5 0 10 7 10 7a17 17 0 0 1-3 3.8M6.2 6.7A17 17 0 0 0 2 12s3.5 7 10 7a10 10 0 0 0 4.8-1.2M9.9 9.9a3 3 0 0 0 4.2 4.2"/>`,
+};
+// Each ring: its size, how long one turn takes, which way, and what sits on it (angle, picture, mood colour).
+const RINGS = [
+  ['46%', 70, 1, [[20, 'chat', 'pos'], [200, 'heart', 'neu']]],
+  ['72%', 110, -1, [[60, 'photo', 'neu'], [175, 'play', 'pos'], [290, 'news', 'neg']]],
+  ['98%', 160, 1, [[10, 'mic', 'neu'], [130, 'share', 'pos'], [235, 'chat', 'neg']]],
+];
+// Cities that light up on the map behind the orbit, in the units of sea-map.svg (500 × 405): Yangon, Bangkok, Hanoi,
+// Ho Chi Minh City, Kuala Lumpur, Singapore, Jakarta, Manila.
+const CITIES = [[47, 122], [90, 152], [143, 80], [151, 182], [102, 259], [123, 276], [153, 352], [295, 144]];
+function Orbit() {
+  return html`<div class="orbit" aria-hidden="true">
+    <div class="sea"><div class="sea-dots"></div>${CITIES.map(([x, y], i) => html`<i class="sea-city" style=${`left: ${x / 5}%; top: ${y / 4.05}%; --at: ${i * 1.1}s`}></i>`)}</div>
+    <i class="orbit-pulse"></i><i class="orbit-pulse late"></i>
+    ${RINGS.map(([size, secs, dir, on]) => html`<div class="orbit-ring" style=${`width: ${size}; height: ${size}; --turn: ${secs}s; --dir: ${dir > 0 ? 'normal' : 'reverse'}`}>
+      ${on.map(([a, g, mood]) => html`<span class="orbit-arm" style=${`transform: rotate(${a}deg)`}><span class="orbit-node" style=${`--back: ${-a}deg`}><span class=${`orbit-tile mood-${mood}`}>${ic(G[g])}</span></span></span>`)}
+    </div>`)}
+    <div class="orbit-core"><img src="/dxt360-logo.svg" alt="" /></div>
+  </div>`;
+}
 
 export function Login({ session, onSignedIn }) {
-  const [username, setUsername] = useState('');
-  const [password, setPassword] = useState('');
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState(null);
+  const [username, setUsername] = useState(''), [password, setPassword] = useState('');
+  const [busy, setBusy] = useState(false), [error, setError] = useState(null), [seen, setSeen] = useState(false);
+  // The theme chosen in the app also applies here (the app itself is not running yet).
+  useEffect(() => { document.body.className = 'dx' + (pref.get('theme', 'dark') === 'light' ? ' light' : ''); }, []);
   const p = session.preview;
   const submit = async (e) => {
     e.preventDefault();
     if (busy) return;
     setBusy(true); setError(null);
     try { await api('/api/login', { method: 'POST', body: { username, password } }); onSignedIn(); }
-    catch (err) { setError(err.status === 429 ? 'Too many tries. Wait a minute and try again.' : err.status === 401 ? 'That username or password is not right.' : err.message); setBusy(false); }
+    catch (err) { setError({ text: err.status === 429 ? 'Too many tries. Wait a minute and try again.' : err.status === 401 ? 'That username or password is not right.' : err.message, at: Date.now() }); setBusy(false); }
   };
-  return html`<main style="min-height: 100vh; min-height: 100dvh; display: flex; align-items: center; justify-content: center; padding: 24px 16px; box-sizing: border-box">
-    <div style="width: 100%; max-width: 400px; display: flex; flex-direction: column; gap: 18px">
-      <div style="display: flex; flex-direction: column; align-items: center; gap: 10px; text-align: center">
-        <img src="/dxt360-logo.svg" alt="DXT360" style="height: 38px; width: auto" />
-        ${session.accountName ? html`<div style="font-size: 14px; font-weight: 600; color: var(--muted)">${session.accountName}</div>` : null}
+  return html`<main class="login">
+    <section class="login-scene">
+      <${Orbit} />
+      <div class="login-words"><h2>Every conversation about your brand, in one place</h2><p>Posts from social media, news, video and forums, sorted by who said it, how they feel and how far it went.</p></div>
+    </section>
+    <section class="login-side">
+      <div class="login-box">
+        <img class="login-logo" src="/dxt360-logo.svg" alt="DXT360" />
+        <div><h1 id="login-h">Sign in</h1>${session.accountName ? html`<p class="login-account">to ${session.accountName}</p>` : null}</div>
+        ${session.ready === false ? html`<p role="alert" class="login-error">No account is set up yet. Add LOGIN_USER and LOGIN_PASSWORD to .env.local on the server, then restart the app.</p>` : html`
+        <form onSubmit=${submit} aria-labelledby="login-h">
+          <label>Username<input name="username" autocomplete="username" autocapitalize="none" spellcheck="false" required autofocus value=${username} onInput=${(e) => setUsername(e.currentTarget.value)} /></label>
+          <label>Password<span class="login-pass"><input name="password" type=${seen ? 'text' : 'password'} autocomplete="current-password" required value=${password} onInput=${(e) => setPassword(e.currentTarget.value)} />
+            <button type="button" aria-label=${seen ? 'Hide password' : 'Show password'} aria-pressed=${seen} onClick=${() => setSeen(!seen)}>${ic(seen ? G.eyeOff : G.eye, 18)}</button></span></label>
+          ${error ? html`<p role="alert" class="login-error" key=${error.at}>${error.text}</p>` : null}
+          <button class="btn btn-cta login-go" disabled=${busy}>${busy ? html`<span class="spinner" aria-hidden="true"></span>Signing in…` : 'Sign in'}</button>
+        </form>`}
+        ${p ? html`<section class="login-preview" aria-label="Preview access">
+          <div><b>Preview access</b><div>Username <code>${p.username}</code> · Password <code>${p.password}</code></div></div>
+          <button type="button" class="btn" onClick=${() => { setUsername(p.username); setPassword(p.password); setError(null); }}>Fill in</button>
+        </section>` : null}
       </div>
-      <form class="glass" onSubmit=${submit} aria-labelledby="login-h" style="border-radius: 24px; padding: 24px; display: flex; flex-direction: column; gap: 16px">
-        <h1 id="login-h" style="margin: 0; font-family: var(--font-d); font-weight: 800; font-size: 26px; letter-spacing: -0.025em">Sign in</h1>
-        <label style=${LABEL}>Username
-          <input name="username" autocomplete="username" autocapitalize="none" spellcheck="false" required value=${username} onInput=${(e) => setUsername(e.currentTarget.value)} style=${INPUT} /></label>
-        <label style=${LABEL}>Password
-          <input name="password" type="password" autocomplete="current-password" required value=${password} onInput=${(e) => setPassword(e.currentTarget.value)} style=${INPUT} /></label>
-        ${error ? html`<p role="alert" style="margin: 0; font-size: 13px; font-weight: 600; color: var(--neg-text)">${error}</p>` : null}
-        <button class="btn btn-cta" disabled=${busy} style="height: 46px; font-size: 15px; justify-content: center">${busy ? 'Signing in…' : 'Sign in'}</button>
-      </form>
-      ${p ? html`<section aria-label="Preview access" style="border-radius: 18px; padding: 14px 16px; border: 1px dashed var(--accent-text); background: var(--cta-soft); display: flex; flex-wrap: wrap; align-items: center; gap: 10px; font-size: 13px; line-height: 1.5">
-        <div style="flex: 1 1 200px; min-width: 0">
-          <div style="font-weight: 700; color: var(--accent-text)">Preview access</div>
-          <div>Username <b style="font-variant-ligatures: none">${p.username}</b> · Password <b style="font-variant-ligatures: none">${p.password}</b></div>
-        </div>
-        <button type="button" class="btn" onClick=${() => { setUsername(p.username); setPassword(p.password); setError(null); }}>Fill in</button>
-      </section>` : null}
-    </div>
+    </section>
   </main>`;
 }

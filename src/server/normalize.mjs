@@ -1,5 +1,5 @@
 // Turn a raw DXT360 item into the lean mention shape the UI uses.
-// Field names follow the DXT360 API as mapped in OrbitalHQ (server/dxt360.ts).
+// Field names follow the DXT360 API as mapped in the production app (server/dxt360.ts).
 import crypto from 'node:crypto';
 
 export const CHANNELS = {
@@ -9,7 +9,7 @@ export const CHANNELS = {
 };
 export const CHANNEL_ORDER = [1, 2, 6, 11, 12, 7, 3, 5, 4, 8, 10, 9];
 // Bump when the mapping changes: the sync then re-reads the stored period so old mentions pick it up.
-export const NORM_VERSION = '4';
+export const NORM_VERSION = '5';
 
 // A picture for the author. X and Instagram send one (author_avatar_s), YouTube sends channel_avatar_s.
 // Facebook sends none, so the page picture is looked up by page name; news, forums, blogs, print, TV and
@@ -70,6 +70,8 @@ function channelFrom(item) {
 
 // DXT360 sends sentiment_value_i. Assumed: below 0 negative, 0 neutral, above 0 positive.
 // `npm run setup` prints the values it sees so this can be checked against real data.
+export function confidenceOf(v) { const n = Number(v); return Number.isFinite(n) && n > 0 && n <= 1 ? Math.round(n * 100) : null; }
+
 export function sentimentOf(v) {
   if (v === undefined || v === null || v === '') return null;
   const n = Number(v);
@@ -135,6 +137,8 @@ export function normalizeItem(item, campaignId) {
     publishedAt,
     lang: str(item.lang_code_s),
     sentiment: sentimentOf(item.sentiment_value_i),
+    // How sure DXT360's model was of that label, 0–100 (null when it sent none).
+    sentimentConfidence: confidenceOf(item.nlp_confidence_score_f),
     type: str(item.type_s, item.post_type_s, item.media_type_s),
     // DXT360 lists every campaign a mention matched in campaign_id_ls.
     campaignIds: Array.isArray(item.campaign_id_ls) ? [...new Set(item.campaign_id_ls.map(Number).filter(Number.isFinite))]
@@ -151,16 +155,4 @@ export function normalizeItem(item, campaignId) {
     },
     spokespersons: Array.isArray(item.spokesperson_ss) ? item.spokesperson_ss.slice(0, 10) : [],
   };
-}
-
-// Merge items fetched per campaign: one mention can match several campaigns.
-export function mergeByCampaign(lists) {
-  const map = new Map();
-  for (const m of lists.flat()) {
-    if (!m) continue;
-    const prev = map.get(m.id);
-    if (prev) prev.campaignIds = [...new Set([...prev.campaignIds, ...m.campaignIds])];
-    else map.set(m.id, m);
-  }
-  return [...map.values()].sort((a, b) => (b.publishedAt || '').localeCompare(a.publishedAt || ''));
 }

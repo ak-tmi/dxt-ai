@@ -1,6 +1,6 @@
 // AI credits: what the app shows instead of money. Costs are kept in dollars underneath; one credit is one US cent.
 // Shared by the pages and the server, so a figure reads the same everywhere.
-export const CREDIT_USD = 0.01;
+const CREDIT_USD = 0.01;
 export const toCredits = (usd) => (Number(usd) || 0) / CREDIT_USD;
 export const fromCredits = (n) => Math.round(Number(n) * CREDIT_USD * 1e6) / 1e6;
 export function creditsNumber(usd) {

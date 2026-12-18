@@ -1,5 +1,6 @@
-// Setup: AI Noise, AI sentiment and own tags. Each is a set of prompts in plain words that AI reads new posts with.
+// Setup: AI Noise, Sentiment analysis and own tags. Each is a set of prompts in plain words that AI reads new posts with.
 // Changes are kept as a draft until Save, and can be tried on recent posts first without changing anything.
+import { LoadingCard } from '../components.mjs';
 import { html, useApp, useData, api, fmtN, fmtCredits, creditsNumber, toCredits, fromCredits, useState, useEffect, SENT_TONE } from '../lib.mjs';
 
 const SECTION = 'border-radius: 22px; padding: 20px; display: flex; flex-direction: column; gap: 16px; min-width: 0';
@@ -13,18 +14,19 @@ const posts = (n) => `${fmtN(n)} ${n === 1 ? 'post' : 'posts'}`;
 const COPY = {
   noise: { title: 'AI Noise', sub: 'AI reads new posts and moves the ones that match a rule to Noise, where you can restore them for 30 days. They return to your quota. A post you restore is not marked again.', on: 'Mark noise with AI', add: 'Add your own rule', what: 'rule',
     name: 'For example: Property ads', prompt: 'Describe the posts that are noise, and say what should stay. For example: The post advertises houses, land or apartments. News about the property market is fine.' },
-  sentiment: { title: 'AI sentiment analysis', sub: 'By default posts carry the sentiment DXT360 gives them. With a prompt of your own, AI labels posts by your instructions and that label is used everywhere instead. Posts it has not read yet keep the default, and going back to Default brings the original sentiment back.', add: 'Add your own prompt', what: 'prompt',
+  sentiment: { title: 'Sentiment analysis', sub: 'By default posts carry the sentiment DXT360 gives them. Brand perspective, or a prompt of your own, has AI label posts instead, and that label is used everywhere. Before it starts you choose new posts only or every stored post, and see what it will cost in AI credits. Going back to Default brings the original sentiment back.', add: 'Add your own prompt', what: 'prompt',
     name: 'For example: BYD’s point of view', prompt: 'Say when a post is positive, neutral or negative. For example: Judge from the point of view of BYD. Praise, sales and awards of BYD are positive. Complaints, accidents and recalls of BYD are negative. Praise of a competitor over BYD is negative. Plain news is neutral.' },
   tags: { title: 'Your own tags', sub: 'Name a tag and say which posts it fits. AI puts it on new posts; you see it on each post and can filter by it in My Data.', on: 'Put my tags on posts', add: 'Add a tag', what: 'tag',
     name: 'For example: Purchase intent', prompt: 'Say which posts get this tag. For example: The writer says they want to buy, ask for the price, or are choosing between models.' },
 };
 
 export function Check({ job }) {
-  const { notify } = useApp(), c = COPY[job];
+  const { notify, campaigns = [], tz } = useApp(), c = COPY[job];
+  const [choose, setChoose] = useState(null);
   const s = useData(`/api/checks/${job}`), d = s.data;
   const [draft, setDraft] = useState(null), [edit, setEdit] = useState(null), [add, setAdd] = useState(null), [cap, setCap] = useState(null), [busy, setBusy] = useState(false), [tried, setTried] = useState(null);
   useEffect(() => { if (!d || !(d.running || (d.enabled && d.posts.pending && !d.capReached && !d.error))) return undefined; const id = setTimeout(s.reload, 4000); return () => clearTimeout(id); }, [d]);
-  if (!d) return s.error ? html`<section class="glass" style=${SECTION}><p style="margin: 0; color: var(--neg-text)">${s.error.message}</p></section>` : null;
+  if (!d) return s.error ? html`<section class="glass" style=${SECTION}><p style="margin: 0; color: var(--neg-text)">${s.error.message}</p></section>` : html`<${LoadingCard} />`;
   const items = draft || d.items, sentiment = job === 'sentiment', dirty = Boolean(draft);
   const change = (id, patch) => setDraft(items.map((x) => (x.id === id ? { ...x, ...patch } : x)));
   const send = async (body, msg) => { setBusy(true); try { await api(`/api/checks/${job}`, { method: 'POST', body }); notify({ msg }); setDraft(null); setEdit(null); setCap(null); s.reload(); return true; } catch (e) { notify({ msg: e.message }); return false; } finally { setBusy(false); } };
@@ -39,14 +41,14 @@ export function Check({ job }) {
     if (!name || !prompt) return;
     setDraft([...items, { id: `new${Math.random().toString(36).slice(2, 10)}`, name, prompt, on: true }]); setAdd(null);
   };
-  const used = d.capUsd ? Math.min(1, d.spentUsd / d.capUsd) : 1;
+  const ownNames = campaigns.filter((x) => x.role === 'own').map((x) => x.name).join(' / '), rivalNames = campaigns.filter((x) => x.role === 'competitor').map((x) => x.name).join(', ');
 
   const card = (x) => {
     const open = edit?.id === x.id;
     return html`<div style=${`${CARD}${sentiment && d.active === x.id ? '; border-color: var(--accent-text)' : ''}`}>
       <div style="display: flex; flex-wrap: wrap; align-items: center; gap: 8px">
         <label style="display: inline-flex; align-items: center; gap: 8px; font-size: 14px; font-weight: 700; min-width: 0">${sentiment
-          ? html`<input type="radio" name="sentiment-prompt" checked=${d.active === x.id} disabled=${dirty || busy} onChange=${() => send({ active: x.id }, `Sentiment now follows “${x.name}”.`)} style="width: 16px; height: 16px; accent-color: var(--cta)" />`
+          ? html`<input type="radio" name="sentiment-prompt" checked=${d.active === x.id} disabled=${dirty || busy} onChange=${() => setChoose({ id: x.id, name: x.name, scope: 'new' })} style="width: 16px; height: 16px; accent-color: var(--cta)" />`
           : html`<input type="checkbox" checked=${x.on !== false} onChange=${() => change(x.id, { on: x.on === false })} style="width: 16px; height: 16px; accent-color: var(--cta)" />`}<span style="overflow-wrap: anywhere">${x.name}</span></label>
         <span style=${PILL}>${x.standard ? (x.edited ? 'Standard, edited' : 'Standard') : 'Yours'}</span>
         <span style="margin-left: auto; display: flex; flex-wrap: wrap; gap: 6px">
@@ -57,7 +59,12 @@ export function Check({ job }) {
       ${open ? html`<form onSubmit=${(e) => { e.preventDefault(); if (edit.prompt.trim()) { change(x.id, { prompt: edit.prompt.trim() }); setEdit(null); } }} style="display: flex; flex-direction: column; gap: 8px">
         <label><span class="sr">Prompt of ${x.name}</span><textarea rows="5" maxlength="1200" required value=${edit.prompt} onInput=${(e) => setEdit({ ...edit, prompt: e.currentTarget.value })} style=${`${INPUT}; width: 100%; height: auto; padding: 10px; line-height: 1.5; resize: vertical; background: var(--surface)`}></textarea></label>
         <div style="display: flex; gap: 8px"><button class="btn btn-sm">Use this text</button></div></form>`
-        : html`<p style="margin: 0; font-size: 13px; line-height: 1.5; color: var(--muted); overflow-wrap: anywhere">${x.prompt}</p>`}
+        : html`<p style="margin: 0; font-size: 13px; line-height: 1.5; color: var(--muted); overflow-wrap: anywhere; white-space: pre-line">${x.prompt}</p>`}
+      ${sentiment && /\{brand\}/.test(x.prompt) ? (ownNames ? html`<p style="margin: 0; font-size: 12px; color: var(--label)">{brand} is <b style="color: var(--text)">${ownNames}</b>; {competitors} ${rivalNames ? html`are <b style="color: var(--text)">${rivalNames}</b>` : 'are not set, so “other brands” is used'}. Set them under Campaigns.</p>`
+        : html`<p role="alert" style="margin: 0; font-size: 12px; color: var(--neg-text)">No campaign is set as your own brand. Set one under <a href="/setup#campaigns">Campaigns</a> first.</p>`) : null}
+      ${sentiment && d.active === x.id ? html`<div style="display: flex; flex-wrap: wrap; align-items: center; gap: 8px; font-size: 12px; color: var(--muted)">${d.scope === 'all' ? 'Labelling every stored post and new ones as they arrive.' : `Labelling posts that arrived after ${d.since ? new Intl.DateTimeFormat('en-GB', { timeZone: tz, day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }).format(new Date(d.since)) : 'it was chosen'}; earlier posts keep their sentiment.`}
+        ${d.scope === 'all' ? null : html`<button type="button" class="btn btn-sm" disabled=${busy || dirty} onClick=${() => setChoose({ id: x.id, name: x.name, scope: 'all' })}>Relabel earlier posts too</button>`}</div>` : null}
+      ${choose?.id === x.id ? html`<${Choose} choice=${choose} setChoice=${setChoose} busy=${busy} blocked=${/\{brand\}/.test(x.prompt) && !ownNames ? 'Set a campaign as your own brand under Campaigns first.' : null} onStart=${async (scope) => { if (await send({ active: x.id, scope }, scope === 'all' ? `Relabelling every post with “${x.name}”.` : `New posts are labelled with “${x.name}”.`)) setChoose(null); }} />` : null}
     </div>`;
   };
   const anyOn = sentiment ? items.length > 0 : items.some((x) => x.on !== false);
@@ -84,20 +91,36 @@ export function Check({ job }) {
 
     <div style="border-top: 1px solid var(--border); padding-top: 14px; display: flex; flex-direction: column; gap: 12px">
       <div style="display: flex; flex-wrap: wrap; align-items: center; gap: 10px 18px; font-size: 13px; color: var(--muted)">
-        <label style="display: inline-flex; align-items: center; gap: 8px">Read posts from <select value=${d.window} disabled=${busy || dirty} onChange=${(e) => send({ window: e.currentTarget.value }, 'Period updated.')} style=${INPUT}>${Object.entries(WINDOWS).map(([k, l]) => html`<option value=${k}>${l}</option>`)}</select></label>
+        ${sentiment ? html`<span>Model: <code style="font-size: 12px">${d.model}</code> · <a href="/setup#models">Change</a></span>` : html`<label style="display: inline-flex; align-items: center; gap: 8px">Read posts from <select value=${d.window} disabled=${busy || dirty} onChange=${(e) => send({ window: e.currentTarget.value }, 'Period updated.')} style=${INPUT}>${Object.entries(WINDOWS).map(([k, l]) => html`<option value=${k}>${l}</option>`)}</select></label>`}
         ${d.enabled ? html`<span style="font-variant-numeric: tabular-nums">${fmtN(d.posts.read)} of ${posts(d.posts.total)} read${d.posts.pending ? `, ${fmtN(d.posts.pending)} waiting` : ''}</span>` : null}
         ${d.per1000Usd !== null ? html`<span>About ${fmtCredits(d.per1000Usd)} per 1,000 posts</span>` : null}
       </div>
-      <div><div style="display: flex; align-items: baseline; gap: 6px; font-variant-numeric: tabular-nums"><span style="font-family: var(--font-d); font-size: 22px; font-weight: 700">${creditsNumber(d.spentUsd)}</span><span style="font-size: 13px; color: var(--muted)">of ${fmtCredits(d.capUsd)} used${job === 'tags' ? ', shared with AI tagging' : ''}</span></div>
-        <div role="img" aria-label=${`${Math.round(used * 100)}% of the credit limit used`} style="height: 8px; border-radius: 999px; background: var(--track); overflow: hidden; margin-top: 8px"><span style=${`display: block; height: 100%; width: ${(used * 100).toFixed(1)}%; background: ${d.capReached ? 'var(--neg)' : 'var(--cta)'}`}></span></div></div>
+      ${html`<div style="display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px 18px; font-size: 13px; color: var(--muted); font-variant-numeric: tabular-nums"><span>Uses your AI credits: <b style="color: var(--text)">${fmtCredits(d.creditsLeftUsd)}</b> left</span><span>${fmtCredits(d.spentUsd)} used on ${{ noise: 'AI Noise', sentiment: 'sentiment', tags: 'your tags' }[job]} so far</span></div>`}
       ${d.error ? html`<p role="alert" style="margin: 0; font-size: 13px; color: var(--neg-text)">Reading stopped: ${d.error}. It tries again by itself.</p>`
-        : d.capReached ? html`<p role="status" style="margin: 0; font-size: 13px; color: var(--muted)">The credit limit is reached, so no more posts are read.${job === 'tags' ? ' Raise it under AI tagging above.' : ' Raise it to continue.'}</p>`
+        : d.capReached ? html`<p role="status" style="margin: 0; font-size: 13px; color: var(--muted)">Your AI credits are used up, so no more posts are read. Raise the allowance from the credits gauge in the header.</p>`
         : d.running ? html`<p role="status" style="margin: 0; font-size: 13px; color: var(--muted)"><span class="spinner" style="display: inline-block; vertical-align: -2px; width: 12px; height: 12px"></span> Reading posts…</p>` : null}
-      ${job === 'tags' ? null : cap === null ? html`<button type="button" class="btn" style="align-self: flex-start" onClick=${() => setCap(String(Math.round(toCredits(d.capUsd))))}>Change credit limit</button>`
-        : html`<form onSubmit=${(e) => { e.preventDefault(); send({ capUsd: fromCredits(cap) }, 'Credit limit updated.'); }} style="display: flex; flex-wrap: wrap; gap: 8px; align-items: flex-end"><label style="display: flex; flex-direction: column; gap: 4px; font-size: 12px; color: var(--muted)">Credit limit (total)<input type="number" min="0" max="1000000" step="1" required value=${cap} onInput=${(e) => setCap(e.currentTarget.value)} style=${INPUT} /></label>
-          <button class="btn btn-cta" disabled=${busy}>Save</button><button type="button" class="btn" onClick=${() => setCap(null)}>Cancel</button></form>`}
     </div>
   </section>`;
+}
+
+// Before a sentiment prompt starts: new posts only, or every stored post too, with what each will cost.
+function Choose({ choice, setChoice, busy, onStart, blocked }) {
+  const [e, setE] = useState(null), [err, setErr] = useState(null);
+  useEffect(() => { let on = true; setE(null); setErr(null); api('/api/checks/sentiment/estimate', { method: 'POST', body: { active: choice.id, scope: choice.scope } }).then((r) => on && setE(r), (x) => on && setErr(x.message)); return () => { on = false; }; }, [choice.id, choice.scope]);
+  const over = e && choice.scope === 'all' && e.totalUsd !== null && e.totalUsd > e.creditsLeftUsd;
+  const opt = (scope, title, body) => html`<label style=${`display: flex; gap: 10px; padding: 12px; border-radius: 14px; cursor: pointer; border: 1px solid ${choice.scope === scope ? 'var(--accent-text)' : 'var(--border)'}; background: var(--surface)`}>
+    <input type="radio" name="sentiment-scope" checked=${choice.scope === scope} onChange=${() => setChoice({ ...choice, scope })} style="margin-top: 2px; width: 16px; height: 16px; accent-color: var(--cta)" />
+    <span style="display: flex; flex-direction: column; gap: 3px; font-size: 13px"><b>${title}</b><span style="color: var(--muted); line-height: 1.45">${body}</span></span></label>`;
+  const money = (usd) => (usd === null || usd === undefined ? 'no estimate yet (this model has no price in the list)' : `about ${fmtCredits(usd)}`);
+  return html`<div role="group" aria-label=${`Start ${choice.name}`} style="display: flex; flex-direction: column; gap: 10px; padding: 12px; border-radius: 14px; background: var(--cta-soft)">
+    <b style="font-size: 14px">Label posts with “${choice.name}”</b>
+    ${opt('new', 'New posts only', e ? `Posts that arrive from now on; posts stored now keep their sentiment. About ${fmtN(e.perDay)} posts a day, ${money(e.perDayUsd)} a day.` : 'Posts that arrive from now on.')}
+    ${opt('all', 'All posts in the account', e && choice.scope === 'all' ? `${posts(e.posts)} stored now are relabelled, then new ones as they arrive: ${money(e.totalUsd)}. Large accounts take a few hours.` : 'Every stored post is relabelled, then new ones as they arrive.')}
+    <div style="font-size: 12px; color: var(--muted); font-variant-numeric: tabular-nums">${err ? html`<span style="color: var(--neg-text)">${err}</span>` : e ? html`Model <code>${e.model}</code> · ${creditsNumber(e.creditsLeftUsd)} AI credits left. Estimates are from the model's prices and the length of your posts; the real cost can differ.` : html`<span class="spinner" style="display: inline-block; vertical-align: -2px; width: 12px; height: 12px"></span> Working out the cost…`}</div>
+    ${blocked ? html`<p role="alert" style="margin: 0; font-size: 13px; color: var(--neg-text)">${blocked}</p>` : null}
+    ${over ? html`<p role="alert" style="margin: 0; font-size: 13px; color: var(--neg-text)">That is more than the credits left. Raise the allowance from the credits gauge in the header, or choose new posts only.</p>` : null}
+    <div style="display: flex; gap: 8px"><button type="button" class="btn btn-cta" disabled=${busy || !e || over || blocked} onClick=${() => onStart(choice.scope)}>${choice.scope === 'all' ? 'Relabel all posts' : 'Start with new posts'}</button><button type="button" class="btn" onClick=${() => setChoice(null)}>Cancel</button></div>
+  </div>`;
 }
 
 // What AI would do with a few recent posts. Nothing has been changed.

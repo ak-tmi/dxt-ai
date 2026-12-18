@@ -6,7 +6,7 @@ const fmt = (v, format) => (format === 'pct' ? pc(v) : int(v));
 const niceMax = (v) => { const p = 10 ** Math.floor(Math.log10(v || 1)); return [1, 1.5, 2, 2.5, 3, 4, 5, 6, 8, 10].map((k) => k * p).find((k) => k >= v) || v; };
 
 // On a template's page a chart is drawn at its usual size, then moved and scaled as a whole.
-export function chartShapes(e) {
+function chartShapes(e) {
   if (e.scale) {
     const { sx, sy, f } = e.scale, r3 = (n) => Math.round(n * 1000) / 1000, u = chartShapes({ ...e, scale: null, x: 0, y: 0, w: e.w / sx, h: e.h / sy });
     return u.map((s) => ({ ...s, x: r3(e.x + s.x * sx), y: r3(e.y + s.y * sy), w: r3(s.w * sx), h: r3(s.h * sy), ...(s.paras ? { paras: s.paras.map((p) => ({ ...p, size: Math.round(p.size * f * 10) / 10 })) } : {}) }));

@@ -8,7 +8,7 @@
 // data as tools, so a client's AI tool can answer questions about campaign data without an export step.
 import { HttpError, sendJson, readJson } from './http.mjs';
 import { CHANNELS } from './normalize.mjs';
-import { zonedParts, RANGES } from './analytics.mjs';
+import { zonedSlot, RANGES } from './analytics.mjs';
 import { tokens } from './dashboards.mjs';
 
 export const MAX_MESSAGES = 50;
@@ -53,7 +53,7 @@ export function registerPublicApi(r, { store, config, cache, sync, dataset, visi
     const channel = v.channel(q.channel), sentiment = v.sentiment(q.sentiment);
     if (channel !== null) items = items.filter((m) => m.channelId === channel);
     if (sentiment) items = items.filter((m) => m.sentiment === sentiment);
-    if (q.q) { const ids = store.searchIds(ds.startTs, v.text(q.q, 200, 'Search'), ['authors', 'mentions'].includes(q.scope) ? q.scope : 'all'); if (ids) items = items.filter((m) => ids.has(m.id)); }
+    if (q.q) { const ids = store.searchIds(ds.startTs, v.text(q.q, 200, 'Search'), ['authors', 'mentions', 'tags'].includes(q.scope) ? q.scope : 'all'); if (ids) items = items.filter((m) => ids.has(m.id)); }
     const meta = { range, from: new Date(ds.startTs * 1000).toISOString(), to: new Date().toISOString(), timeZone: config.tz, campaigns: ds.campaigns.map((c) => c.id), complete: ds.sync.complete };
     return { items, ds, meta, range };
   }
@@ -102,7 +102,7 @@ export function registerPublicApi(r, { store, config, cache, sync, dataset, visi
       const by = new Map();
       for (const m of items) {
         if (!m.publishedAt) continue;
-        const d = zonedParts(m.publishedAt, config.tz).date;
+        const d = zonedSlot(m.publishedAt, config.tz).date;
         const b = by.get(d) || { date: d, messages: 0, engagement: 0, positive: 0, neutral: 0, negative: 0, unscored: 0 };
         b.messages++; b.engagement += m.metrics?.engagement || 0; b[SENTIMENTS.includes(m.sentiment) ? m.sentiment : 'unscored']++;
         by.set(d, b);

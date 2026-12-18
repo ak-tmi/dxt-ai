@@ -1,10 +1,10 @@
 // Mainstream Media: how much coverage, which stories travelled, who ran them, in what tone, and what to pitch next.
 import { createKit, num, up, pts, dayNamer, CW, M } from './kit.mjs';
-import { int, pc, signed, signedPc, compact, fitSize, clampLines } from './text.mjs';
-import { pct, shortDate } from './facts.mjs';
+import { int, pc, signed, compact, fitSize, clampLines } from './text.mjs';
+import { shortDate } from './facts.mjs';
 import { wordsFrom } from './words.mjs';
 import { whole } from './copy.mjs';
-import { NEWS, outletName, accounts, stories, languages, dates, groupBy, seeBase, seeOwn, seeBrands, seeIssues, seeStats, DEFS } from './parts.mjs';
+import { NEWS, outletName, accounts, stories, languages, dates, groupBy, seeBase, seeOwn, seeBrands, seeIssues, DEFS } from './parts.mjs';
 
 export function facts(ctx) {
   const news = (m) => NEWS.has(m.channelId), base = ctx.base(news), cur = ctx.posts.filter((m) => news(m) && m.ts >= ctx.P.start), prev = ctx.posts.filter((m) => news(m) && m.ts < ctx.P.start);

@@ -10,25 +10,30 @@ const FMT = new Map();
 const fmtFor = (tz) => { let f = FMT.get(tz); if (!f) { f = new Intl.DateTimeFormat('en-CA', { timeZone: tz, year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', second: '2-digit', hourCycle: 'h23' }); FMT.set(tz, f); } return f; };
 // Time-zone offsets are whole quarter-hours, so the calendar parts of a 15-minute slot are worked out once and
 // reused; minutes and seconds inside the slot are added arithmetically. Exact, and ~50x faster over 100k mentions.
-const SLOT = 900_000, slots = new Map();
-export function zonedParts(iso, tz) {
-  const ms = typeof iso === 'number' ? iso : Date.parse(iso);
-  if (!Number.isFinite(ms)) { const p = Object.fromEntries(fmtFor(tz).formatToParts(new Date(iso)).map((x) => [x.type, x.value])); return { date: `${p.year}-${p.month}-${p.day}`, hour: Number(p.hour), time: `${p.hour}:${p.minute}:${p.second}` }; }
-  const slot = Math.floor(ms / SLOT), key = `${tz}|${slot}`;
-  let b = slots.get(key);
+const SLOT = 900_000, zones = new Map();
+// The local date and hour of a moment, for putting posts in days and hours: { date, hour, minute, at }, shared, not
+// to be changed. null when the time cannot be read.
+export function zonedSlot(iso, tz) {
+  const ms = typeof iso === 'number' ? iso : Date.parse(iso); if (!Number.isFinite(ms)) return null;
+  let slots = zones.get(tz); if (!slots) zones.set(tz, slots = new Map());
+  const at = Math.floor(ms / SLOT); let b = slots.get(at);
   if (!b) {
-    const p = Object.fromEntries(fmtFor(tz).formatToParts(new Date(slot * SLOT)).map((x) => [x.type, x.value]));
-    b = { date: `${p.year}-${p.month}-${p.day}`, hour: Number(p.hour), minute: Number(p.minute) };
+    const p = Object.fromEntries(fmtFor(tz).formatToParts(new Date(at * SLOT)).map((x) => [x.type, x.value]));
+    b = { date: `${p.year}-${p.month}-${p.day}`, hour: Number(p.hour), minute: Number(p.minute), at: at * SLOT };
     if (slots.size > 50_000) slots.clear();
-    slots.set(key, b);
+    slots.set(at, b);
   }
-  const into = Math.floor((ms - slot * SLOT) / 1000), minute = b.minute + Math.floor(into / 60), second = into % 60;
-  const pad = (n) => String(n).padStart(2, '0');
-  return { date: b.date, hour: b.hour, time: `${pad(b.hour)}:${pad(minute)}:${pad(second)}` };
+  return b;
+}
+export function zonedParts(iso, tz) {
+  const ms = typeof iso === 'number' ? iso : Date.parse(iso), b = zonedSlot(ms, tz);
+  if (!b) throw new RangeError('Invalid time value');
+  const into = Math.floor((ms - b.at) / 1000), pad = (n) => String(n).padStart(2, '0');
+  return { date: b.date, hour: b.hour, time: `${pad(b.hour)}:${pad(b.minute + Math.floor(into / 60))}:${pad(into % 60)}` };
 }
 
 // Unix seconds for the start of "today" (or N days back) in the time zone.
-export function tzOffsetMs(tz, atMs) {
+function tzOffsetMs(tz, atMs) {
   const f = new Intl.DateTimeFormat('en-US', { timeZone: tz, hourCycle: 'h23', year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', second: '2-digit' });
   const p = Object.fromEntries(f.formatToParts(new Date(atMs)).map((x) => [x.type, Number(x.value)]));
   return Date.UTC(p.year, p.month - 1, p.day, p.hour, p.minute, p.second) - Math.floor(atMs / 1000) * 1000;
@@ -50,10 +55,23 @@ const tally = (items, key) => {
   return m;
 };
 
+// The first and the last publish time in a list.
+export function timeSpan(items) {
+  let earliest = null, latest = null;
+  for (const { publishedAt: t } of items) if (t) { if (!earliest || t < earliest) earliest = t; if (!latest || t > latest) latest = t; }
+  return { earliest, latest };
+}
+
 export function overview(items, { tz, range, campaigns = [] }) {
   const n = items.length;
   const sent = { positive: 0, neutral: 0, negative: 0, unknown: 0 };
-  for (const it of items) sent[it.sentiment || 'unknown']++;
+  const totals = { engagement: 0, views: 0, socialPosts: 0, socialEngagement: 0, untimed: 0 }; // social: X, Facebook, Instagram, YouTube, TikTok, Lemon8
+  for (const it of items) {
+    sent[it.sentiment || 'unknown']++;
+    totals.engagement += it.metrics.engagement; totals.views += it.metrics.views;
+    if (SOCIAL.has(it.channelId)) { totals.socialPosts++; totals.socialEngagement += it.metrics.engagement; }
+    if (!it.publishedAt) totals.untimed++;
+  }
   const byChannel = tally(items, (i) => i.channelId);
   const channels = CHANNEL_ORDER.filter((id) => byChannel.has(id)).map((id) => ({ id, name: CHANNELS[id], count: byChannel.get(id) }));
   const names = new Map(campaigns.map((c) => [c.id, c.name]));
@@ -66,7 +84,7 @@ export function overview(items, { tz, range, campaigns = [] }) {
   const buckets = new Map();
   for (const it of items) {
     if (!it.publishedAt) continue;
-    const p = zonedParts(it.publishedAt, tz);
+    const p = zonedSlot(it.publishedAt, tz);
     const k = hourly ? p.hour : p.date;
     const b = buckets.get(k) || { key: k, total: 0, positive: 0, neutral: 0, negative: 0 };
     b.total++; if (it.sentiment) b[it.sentiment]++;
@@ -87,8 +105,6 @@ export function overview(items, { tz, range, campaigns = [] }) {
     bySource.set(k, s);
   }
   const sources = [...bySource.values()];
-  const sum = (f) => items.reduce((a, i) => a + f(i), 0);
-  const timed = items.filter((i) => i.publishedAt).map((i) => i.publishedAt).sort();
 
   return {
     total: n,
@@ -99,23 +115,16 @@ export function overview(items, { tz, range, campaigns = [] }) {
     trend: { unit: hourly ? 'hour' : 'day', buckets: trend, peak },
     topSources: sources.sort((a, b) => b.count - a.count || b.reach - a.reach).slice(0, 8),
     widestReach: sources.slice().sort((a, b) => b.reach - a.reach)[0] || null,
-    totals: {
-      engagement: sum((i) => i.metrics.engagement),
-      views: sum((i) => i.metrics.views),
-      // Social channels: X, Facebook, Instagram, YouTube, TikTok, Lemon8.
-      socialPosts: items.filter((i) => SOCIAL.has(i.channelId)).length,
-      socialEngagement: items.filter((i) => SOCIAL.has(i.channelId)).reduce((a, i) => a + i.metrics.engagement, 0),
-      untimed: items.filter((i) => !i.publishedAt).length,
-    },
-    earliest: timed[0] || null,
-    latest: timed[timed.length - 1] || null,
+    totals,
+    ...timeSpan(items),
   };
 }
 
 // Key Influencers: who drives the conversation. Everything is counted from the loaded mentions.
-export const REACH_TIERS = [['10M+', 1e7], ['1M–10M', 1e6], ['100k–1M', 1e5], ['10k–100k', 1e4], ['Under 10k', 1], ['No reach figure', 0]];
+const REACH_TIERS = [['10M+', 1e7], ['1M–10M', 1e6], ['100k–1M', 1e5], ['10k–100k', 1e4], ['Under 10k', 1], ['No reach figure', 0]];
 // `typeOf(channelId, author, handle)` → { type, source } tags each author as person, media or org (optional).
-export function influencers(items, { typeOf = null } = {}) {
+// `lists: false` leaves out the rankings and sends only the counts.
+export function influencers(items, { typeOf = null, lists = true } = {}) {
   const by = new Map();
   for (const it of items) {
     const k = `${it.channelId}:${it.author}`;
@@ -134,24 +143,22 @@ export function influencers(items, { typeOf = null } = {}) {
     by.set(k, a);
   }
   const all = [...by.values()].map(({ top, topNeg, ...a }) => ({ ...a, campaigns: [...a.campaigns], topPost: top ? { id: top.id, engagement: top.eng } : null, topNegPost: topNeg ? { id: topNeg.id, engagement: topNeg.eng } : null }));
-  const byReach = all.slice().sort((a, b) => b.reach - a.reach || b.mentions - a.mentions);
-  const byMentions = all.slice().sort((a, b) => b.mentions - a.mentions || b.reach - a.reach);
-  const byEng = all.slice().sort((a, b) => b.engagement - a.engagement || b.reach - a.reach);
   const million = all.filter((a) => a.reach >= 1e6);
   const tiers = REACH_TIERS.map(([name, min], i) => {
     const max = i ? REACH_TIERS[i - 1][1] : Infinity;
     const g = all.filter((a) => (min === 0 ? a.reach === 0 : a.reach >= min && a.reach < max));
     return { name, authors: g.length, mentions: g.reduce((x, a) => x + a.mentions, 0) };
   });
+  const counts = { totalAuthors: all.length, million: { authors: million.length, mentions: million.reduce((x, a) => x + a.mentions, 0) }, repeatAuthors: all.filter((a) => a.mentions >= 2).length, critics: all.filter((a) => a.negative > 0).length, tiers };
+  if (!lists) return counts;
+  const byReach = all.slice().sort((a, b) => b.reach - a.reach || b.mentions - a.mentions);
+  const byMentions = all.slice().sort((a, b) => b.mentions - a.mentions || b.reach - a.reach);
+  const byEng = all.slice().sort((a, b) => b.engagement - a.engagement || b.reach - a.reach);
   // Leaderboard pool: the top 300 by each ranking, so any channel/sort combination can be shown client-side.
   const pool = new Map();
   for (const list of [byReach, byMentions, byEng]) for (const a of list.slice(0, 300)) pool.set(`${a.channelId}:${a.author}`, a);
   return {
-    totalAuthors: all.length,
-    million: { authors: million.length, mentions: million.reduce((x, a) => x + a.mentions, 0) },
-    repeatAuthors: all.filter((a) => a.mentions >= 2).length,
-    critics: all.filter((a) => a.negative > 0).length,
-    tiers,
+    ...counts,
     advocates: all.filter((a) => a.positive > 0).sort((a, b) => b.positive - a.positive || b.reach - a.reach).slice(0, 5),
     criticsTop: all.filter((a) => a.negative > 0).sort((a, b) => b.reach - a.reach || b.negative - a.negative).slice(0, 5),
     repeaters: byMentions.filter((a) => a.mentions >= 2).slice(0, 8),

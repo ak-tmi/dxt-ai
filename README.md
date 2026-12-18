@@ -1,13 +1,13 @@
-# DXT360 × Orbital — local prototype
+# DXT360 AI — local prototype
 
-DXT360 analytics in the Orbital beta design language, running on your machine against the live
+DXT360 analytics in the DXT360 AI design language, running on your machine against the live
 **DXT360 data API**, with **OpenRouter** for the AI features. Built from the canvas samples
 (Home, My Data, Excluded accounts, Noise, Key Influencers, Agent, Reports, Exports, Setup).
 
 ## Quick start
 
 ```bash
-npm install          # four browser packages: preact, htm, d3 and d3-cloud (no build step)
+npm install          # three browser packages: preact, htm and d3-cloud (no build step)
 npm run setup        # asks for your keys in the terminal, checks them, stores them in the Keychain
 npm start            # http://127.0.0.1:5360
 ```
@@ -18,10 +18,10 @@ No keys yet? `npm run dev:mock` runs the whole app against a local mock with syn
 
 | Value | Where it comes from |
 |---|---|
-| `DXT360_USERNAME`, `DXT360_PASSWORD` | Same as OrbitalHQ. Copy them from Render › orbitalhq (srv-d76v1mdm5p6s73a68er0) › Environment |
-| `DXT360_API_KEY` | Same as OrbitalHQ (it is the `X-Apig-AppCode` header), from the same Render page |
+| `DXT360_USERNAME`, `DXT360_PASSWORD` | Same as the production app. Copy them from Render › the production web service (srv-d76v1mdm5p6s73a68er0) › Environment |
+| `DXT360_API_KEY` | Same as the production app (it is the `X-Apig-AppCode` header), from the same Render page |
 | OpenRouter API key | openrouter.ai/keys — set a spending limit on the key |
-| `YOUTUBE_API_KEY`, `TIKHUB_API_KEY`, `APIFY_API_KEY` (optional) | Live figures and comments for YouTube (free quota), TikTok and Instagram, Facebook. OrbitalHQ uses the same names |
+| `YOUTUBE_API_KEY`, `TIKHUB_API_KEY`, `APIFY_API_KEY` (optional) | Live figures and comments for YouTube (free quota), TikTok and Instagram, Facebook. The production app uses the same names |
 | Model | Claude Opus 5.5 (default), Sonnet 5.5 or Haiku 5.5, via OpenRouter |
 
 Secret input is hidden as you type. The script signs in to DXT360, lists your campaigns and reads one page of
@@ -31,9 +31,9 @@ mentions, checks the OpenRouter key, and only then saves. `npm run setup -- --ch
 ## Security model
 
 - **Keys stay on the server.** The browser only talks to this app; DXT360 and OpenRouter are called server-side.
-  Keys are never returned by any endpoint, never logged (log lines pass through a redactor), never put in URLs.
+  Keys are never returned by any endpoint (Setup → Connection gets a redacted form only), never logged (log lines pass through a redactor), never put in URLs.
 - **Storage:** macOS Keychain locally (written via `security` on stdin, so values don't show in the process list).
-  On other systems, `.env.local` with mode 600 (the server refuses to read it if others can). Hosted: environment variables with the same names as OrbitalHQ (`DXT360_USERNAME`, `DXT360_PASSWORD`, `DXT360_API_KEY`), so a Render service can reuse OrbitalHQ's values.
+  On other systems, `.env.local` with mode 600 (the server refuses to read it if others can). Hosted: environment variables with the same names as the production app (`DXT360_USERNAME`, `DXT360_PASSWORD`, `DXT360_API_KEY`), so a Render service can reuse the production app's values.
 - **Local only by default:** binds to `127.0.0.1`. Binding to another address refuses to start without
   `APP_ACCESS_TOKEN`, and only answers to `ALLOWED_HOSTS`.
 - **Browser hardening:** strict CSP (no inline script except the import map, by hash; no `unsafe-inline`/`eval`),
@@ -42,7 +42,7 @@ mentions, checks the OpenRouter key, and only then saves. `npm run setup -- --ch
 - **Untrusted content:** mention text is fenced as data in AI prompts and the model is told not to follow instructions in it.
   AI output and mention text are rendered as text nodes, never as HTML. Only `http(s)` links are rendered.
   CSV cells starting with `= + - @` are prefixed so spreadsheets don't execute them.
-- **Supply chain:** zero server dependencies (Node built-ins only, including `node:sqlite`); four pinned frontend packages served from `node_modules` through a fixed list of files (preact and htm for the app; d3 and d3-cloud, loaded only when a word cloud is drawn).
+- **Supply chain:** zero server dependencies (Node built-ins only, including `node:sqlite`); three pinned frontend packages served from `node_modules` through a fixed list of files (preact and htm for the app; d3-cloud, loaded only when a word cloud is drawn).
 - `npm run audit:secrets` scans tracked files for anything credential-shaped before you commit.
 
 ## Architecture
@@ -51,7 +51,7 @@ mentions, checks the OpenRouter key, and only then saves. `npm run setup -- --ch
 browser ──► node:http server (src/server)
               ├─ routes.mjs      validation, API endpoints, CSV streaming, SSE chat
               ├─ dxt360.mjs      login (token cached ~110 min, single-flight), /campaign, /latest paging, retries, 429 handling
-              ├─ normalize.mjs   raw DXT360 fields → one lean mention shape (per-channel mappings from OrbitalHQ)
+              ├─ normalize.mjs   raw DXT360 fields → one lean mention shape (per-channel mappings from the production app)
               ├─ analytics.mjs   overview, trend (per hour today / per day), influencers — pure functions
               ├─ openrouter.mjs  chat completions + streaming, prompt context builder
               ├─ sync.mjs        incremental DXT360 sync: newest page each minute, back-fill to the period start
@@ -111,7 +111,7 @@ What the live API does (probed 26 Nov 2026), and why the sync works this way:
 - `/latest` returns at most 100 mentions per page, newest first, with a cursor token for the next page.
 - `start_ts` is ignored, so periods are handled by paging until mentions are older than the period start.
 - Each mention carries `campaign_id_ls`; one mention can match several campaigns.
-- A new login does not invalidate earlier tokens, so this app and OrbitalHQ can share the DXT360 login.
+- A new login does not invalidate earlier tokens, so this app and the production app can share the DXT360 login.
 - Today's volume across the 9 campaigns was about 1,300 mentions (13 pages, ~18 s for the first load).
   Thirty days is roughly 400 pages; the first load of a long period takes minutes, then stays fast.
 
@@ -170,14 +170,14 @@ What the live API does (probed 26 Nov 2026), and why the sync works this way:
 - **Entities page.** Treemap or table; sized by messages or engagement; shown by count or by sentiment; one tab
   per group. Below it, a word cloud of objects in images. Figures cover the posts tagged so far and the page says
   how many that is. Sentiment is the post's sentiment, not a judgement about the entity. The word cloud is drawn
-  with d3 (`public/views/wordcloud.mjs`): d3-cloud places the words without overlap and a square-root scale sets
-  their size; if the libraries cannot load, the same words show as a plain list.
+  in `public/views/wordcloud.mjs`: d3-cloud places the words without overlap and a square-root scale sets
+  their size; if the library cannot load, the same words show as a plain list.
 - **Queue.** Newest posts first. Entities go eight posts per request, five requests at a time; pictures one per
   request, twelve at a time, and a picture shared by several posts is analysed once (`image_tags`). New posts are
   tagged as the sync brings them in. Results live in the `tags` table, so nothing is tagged twice.
-- **Spend cap.** Tagging is a cost per post, so it is kept apart from the AI allowance in the header. It has its
-  own running total and stops at a cap (`TAG_BUDGET_USD`, default $1), covers a window (`TAG_WINDOW`, default
-  today) and can be switched off (`TAG_ENABLED=0`). All three are in Setup → AI tagging.
+- **Cost.** Every tagging request (entities, pictures, own tags, sorting accounts) is charged to the AI credits in
+  the header, under its own line in the usage log, and tagging pauses when they are used up. It covers a window
+  (`TAG_WINDOW`, default today) and can be switched off (`TAG_ENABLED=0`); both are in Setup → AI tagging.
 - **Safety.** Post text and pictures are untrusted: prompts fence them as data, and the answer is validated
   before it is stored (known groups only, at most 12 entities per post and 8 objects per picture, bounded
   lengths, no markup). A picture the model cannot read is marked done with no labels; any other failure stops the
@@ -204,8 +204,8 @@ What the live API does (probed 26 Nov 2026), and why the sync works this way:
   list of up to 60 YouTube news programmes, picked from the channels in the data. Their videos that match the
   campaigns are listed once each with their summary, and a briefing can be written from the summaries (saved and
   reused for the same set of videos). Videos are summarised when asked, or automatically for today's new videos
-  when that is switched on; automatic summaries have their own running total and spend cap (`VIDEO_BUDGET_USD`,
-  default $1) and are off by default (`VIDEO_AUTO=1` to start on).
+  when that is switched on; automatic summaries are charged to the AI credits too, pause when they are used up,
+  and are off by default (`VIDEO_AUTO=1` to start on).
 - **Safety.** Everything said or shown in a video is untrusted: prompts fence it as data, and answers are
   validated before they are stored (campaign mentions must name a monitored campaign, times must exist in the
   transcript, markup is removed). A video that cannot be read is remembered so the automatic queue does not retry it.
@@ -326,7 +326,7 @@ social, mainstream, figures = Spokesperson & Figure, content = Brand & Content E
   account (`LOGIN_USER`), so reports made before the author was kept show that account.
 - **Periods** are full days up to yesterday, compared with the same number of days before.
 - **Cost.** Roughly $0.70–0.90 and four to six minutes for a week with 7,700 posts, most of it reading. It counts
-  towards the AI allowance, not the tagging cap.
+  towards the AI credits.
 - **QC:** `node scripts/qc-report.mjs [id|type|all]` recounts saved decks from the database and checks every number in the
   words; `scripts/qc-report-kinds.mjs` holds the separate recount of each report type. `DATA_DIR` and `--base` point it
   at another copy of the app.
@@ -337,11 +337,12 @@ social, mainstream, figures = Spokesperson & Figure, content = Brand & Content E
 The pages show AI use in credits, not money: **1 credit = $0.01** (`public/credits.mjs`, one constant used by pages and
 server). Costs, limits and the API stay in dollars underneath, so changing the rate changes only what is shown.
 
-## AI Noise, AI sentiment and own tags
+## AI Noise, Sentiment analysis and own tags
 
-`src/server/checks.mjs` reads posts in the background against prompts the user can write (Setup → AI Noise, AI sentiment
-analysis, AI tagging). Newest posts first, ten per request, on the tagging model; each stops at its own credit limit
-(100 credits by default; own tags share the limit of AI tagging). Text of posts is fenced as data, and only known answers
+`src/server/checks.mjs` reads posts in the background against prompts the user can write (Setup → AI Noise, Sentiment
+analysis, AI tagging). Newest posts first, ten per request. Noise and own tags run on the tagging model, sentiment on the sentiment model.
+All three are charged to the AI credits (the header gauge), each under its own line in the usage log, and stop when
+the credits are used up; there are no separate limits. Text of posts is fenced as data, and only known answers
 are accepted.
 
 - **AI Noise** is off until switched on. Four standard rules (non SEA languages, prohibited themes, e-commerce sellers, job
@@ -349,30 +350,119 @@ are accepted.
   restored one by one or per rule; a restored post is never marked by AI again. The standard language rule also needs
   DXT360's own language label to agree. Chinese is outside the allowed languages, so Chinese posts from Malaysia or
   Singapore are marked too.
-- **AI sentiment** uses the sentiment DXT360 sends by default. One saved prompt can be made active: its labels then replace
-  the default everywhere (pages, dashboards, reports, exports). Posts not read yet keep the default; the original is kept
-  and comes back with Default.
+- **Sentiment analysis** uses the sentiment DXT360 sends by default. **Brand perspective** (standard) or one saved prompt
+  can be made active: its labels then replace the default everywhere (pages, dashboards, reports, exports). Posts not read
+  yet keep the default; the original is kept and comes back with Default.
+  - Brand perspective judges each post by its effect on the own brand, not the writer's mood (a competitor praised over
+    the brand is negative; news only about other brands is neutral). `{brand}` and `{competitors}` in its prompt are
+    filled from the campaign roles when posts are read; without an own brand it does not start.
+  - Choosing one asks first: **new posts only** (posts stored after that moment; their cost per day is estimated) or
+    **all posts** (every stored post, then new ones; the total is estimated and refused when it is more than the AI
+    credits left). `POST /api/checks/sentiment/estimate {active, scope}` prices it from the sentiment model's list price
+    and the length of a sample of up to 300 posts (about 3.5 characters a token, 450 tokens of instructions per ten
+    posts, 14 tokens of answer a post). Editing the active prompt goes back to new posts only, so a full relabel never
+    starts without the estimate.
 - **Own tags** show on posts and as a filter in My Data.
 - **Try** reads 20 recent posts with prompts that may not be saved yet and changes nothing. Changing a prompt reads the
   posts of the window again.
-- **Setup has eight boxes**, with Webhooks and MCP at the end. Report Template opens from Reports, programmes from Video news, live lookup from My Data.
+- **Setup has ten boxes** (AI models is the seventh, Upload content the eighth), with Webhooks and MCP at the end. Report Template opens from Reports, programmes from Video news, live lookup from My Data.
   `/setup#api`, `#lemon8` and `#data` still work by address but have no box.
+
+## Upload content (Setup → Upload content)
+
+Posts can be added by hand: paste up to 500 links, or upload a CSV or Excel (.xlsx) file of up to 500 rows
+(`src/server/uploads.mjs`, `src/server/sheets.mjs`, screen `public/views/uploads.mjs`; template at `/api/uploads/template.csv`).
+
+- **Only the workspace's channels.** A link or row for a channel the workspace has no data on is refused row by row.
+- **How each link is read.** X: the public embed (time from the post id). YouTube: the API with `YOUTUBE_API_KEY`, else the
+  public watch page. TikTok: TikHub with `TIKHUB_API_KEY` (≈ USD 0.002), else the public video page. Instagram: TikHub
+  (needs the key). Facebook: Apify (≈ USD 0.005, needs `APIFY_API_KEY`). Lemon8: the Lemon8 reader. News, forum and other
+  web pages: title, date, author, image and article text from the page. Paid reads count against the live lookup allowance.
+- **File rows** have a `url` column (read like a pasted link) or a `text` column (stored as written: printed media, TV, radio,
+  or anything else), plus optional channel, title, author, date, sentiment, reach and engagement. Row numbers in the results
+  match the file's. Old `.xls` files are refused with a "save as .xlsx or .csv" message.
+- **Queue.** Uploads run one after another, oldest first, three rows at a time (one at a time with Lemon8). A waiting upload
+  can be cancelled; a restart marks a running one as stopped. The last 30 uploads are kept with each row's result.
+- **Known errors** get their own message: not a valid link, not a post link, not a channel in this workspace, not found or
+  removed (per platform), private network, a PDF, no article text, missing key, date not understood, older than the 95 days
+  the sync keeps (it would be removed at the next sync), already in your data, duplicate row, over 500 rows.
+- **Erase** takes an upload's posts out of the data again with their figures, comments, checks and AI tags; posts that were
+  already in the data are not touched.
 
 ## Sign-in
 
-The app's pages sit behind a login page with one shared account (`src/server/session.mjs`, `public/views/login.mjs`).
+The app's pages sit behind a login page with two accounts (`src/server/session.mjs`, `public/views/login.mjs`), both set
+in the environment. Locally that is `.env.local` in the project folder (not in git, mode 600); copy the names from
+`.env.example` and restart after a change. There are no built-in passwords: with none set, nobody can sign in.
 
-- **Preview credentials.** Out of the box the username is `demo` and the password `demopreview`; while these
-  defaults are in use the login page shows them and has a "Fill in" button, so a reviewer can get in.
-- **Your own.** Set `LOGIN_USER` and `LOGIN_PASSWORD`; the page then shows nothing and the preview ones stop
-  working. `LOGIN=0` switches sign-in off. Starting on a non-local address with the preview credentials prints a warning.
+- **Default user.** `LOGIN_USER` and `LOGIN_PASSWORD`: uses the app.
+- **Admin.** `ADMIN_USER` and `ADMIN_PASSWORD`: the same, and can change the DXT360 API key, which resets all data.
+  Without an admin password the default user is the admin.
+- **Options.** `LOGIN_PREVIEW=1` shows the default user (never the admin) on the login page with a "Fill in" button, for
+  reviewers. `LOGIN=0` switches sign-in off and everyone is an admin: local use only.
 - **How it works.** A correct sign-in sets a cookie `dxs` = user, expiry and an HMAC-SHA256 signature made with a
   random secret kept in the local database. It is `HttpOnly` and `SameSite=Strict` (and `Secure` with
   `COOKIE_SECURE=1`), lasts `SESSION_DAYS` (7), and nothing is stored per session. Every `/api` route needs it
   except the three sign-in routes and the key-authenticated public API and AI connector. Sign-in tries are limited
   to 10 a minute per address, and a wrong username and a wrong password get the same message.
-- **What it is not.** One shared account, no roles, no password change in the app: a preview gate, not user
-  management. The QC scripts sign in by themselves (`scripts/qc-session.mjs`).
+- **What it is not.** Two shared accounts, no sign-up and no password change in the app: a gate, not user management.
+  A changed password does not end sessions already open; they run out after `SESSION_DAYS`. The QC scripts sign in by themselves (`scripts/qc-session.mjs`).
+
+## AI models by task
+
+Setup → AI models lists each AI task with the model it runs on and that model's price (credits per million tokens in
+and out), read from the AI service's public model list (`GET /api/ai/models`, cached six hours). Any signed-in user can search
+that list (the AI credits allowance is the limit on spend) (`GET /api/ai/models/search?q=&task=`) and pick another model for a task, or go back to the default
+(`POST /api/ai/models {task, model|null}`). Tasks: summaries/agent/reports, short answers, report changes, sentiment
+analysis, tagging and noise, post translation, video speech (needs a model that takes audio), video summaries, and
+answers in Thai. Defaults come from the environment or `settings.json` (`config.mjs`; `SENTIMENT_MODEL` is new); a choice
+made here is kept in the database (`kv aiModels`) and wins over them. `src/server/models.mjs`.
+
+## Sentiment: reason, confidence and changing it
+
+- **Why a post has its label.** Clicking a sentiment label (My Data list, gallery or detail panel) opens a window with
+  the reason DXT360 wrote (`sentiment_info_s`) and the AI confidence (`nlp_confidence_score_f`, shown as a percentage).
+  About a third of posts come from DXT360's standard model, which writes no reason (it sends "Transformers model"):
+  the window says so instead of showing that text. When Brand perspective or your own sentiment prompt (Setup → Sentiment analysis) labels
+  posts, the window names it.
+- **Changing it.** In that window or from a post's ⋮ menu → Change sentiment. The change is kept apart from the post
+  (`post_checks`, job `sentiment_manual`), wins over DXT360 and your own prompt, survives every re-sync, and is used
+  everywhere at once: lists, dashboards, exports, the API and new reports. The post is marked **Human verified**.
+  "Use automatic sentiment" removes the change; the message after a change has Undo.
+  `GET /api/posts/:id/sentiment`, `POST /api/posts/sentiment { ids, sentiment }` (`null` = automatic).
+- **Sort by confidence.** My Data → Sort by → Sentiment confidence, lowest first (the labels most worth checking) or
+  highest first. Posts without a confidence go last.
+
+## Sync now and notifications
+
+- The sync icon in the header fetches the newest posts at once (`POST /api/sync/now`) and every open view reloads.
+  A click within 15 s of the last check only reports "up to date", so repeated clicks do not hit DXT360.
+- The bell shows how many exports and reports are new since the panel was last opened (9+ above nine).
+
+## Guided tour
+
+`public/tour.mjs`: 17 steps over Home, My Data, Reports and Settings, each lighting up one part of the page. It
+starts by itself once per browser and again from Help → Take the tour. Arrow keys move, Esc ends. Steps find their
+part by labels already on the page; a step whose part is missing shows its card in the middle. When you rename or
+move a part a step points at, update its `find` there.
+
+## Changing the DXT360 API key
+
+Setup → Connection shows the saved API key, username and password in redacted form; the server cuts them down, so the
+full values never reach the browser (`src/server/connection.mjs`, `public/views/connection.mjs`).
+
+- **A new key resets the data.** A key belongs to one DXT360 account, and data from two accounts must not mix. The dialog
+  lists what will be deleted, with counts, and asks an admin to type RESET.
+- **Order.** The new key is tried against DXT360, then saved where the old one was, then the data goes. If the key does
+  not work or cannot be saved, nothing has changed. The database is closed and everything around it built again, so
+  work still under way for the old account cannot write into the new one's data.
+- **Deleted:** posts and all that hangs on them, dashboards, reports, AI summaries, exports, exclusions, brand roles, and
+  the app's own API keys and webhooks (they would pass the new account's posts to whoever used the old one's).
+  **Kept:** AI credits used and limits, rules and prompts, report look and templates, account name, sign-in. The list is
+  `RESET_TABLES` in `store.mjs`; a test fails when a new table is in neither list.
+- **Changed elsewhere** (`npm run setup`, an environment variable): the app keeps a one-way mark of the key its data came
+  from. When that no longer matches at start, nothing is shown or collected until an admin confirms the reset, or the
+  old key is put back. Values set in the environment can only be changed there.
 
 ## Account name
 
@@ -391,8 +481,8 @@ name shown in the header is a setting: Setup → Connection, or `ACCOUNT_NAME` i
 - **Loading older mentions can be cancelled.** The banner has Cancel (`POST /api/sync/cancel`) and, once stopped,
   Resume (`POST /api/sync/resume`). Stopped means nothing older is fetched; new mentions still arrive.
 - **Setup is a grid of boxes**, one per function, each showing its current state and opening that function on its
-  own (`/setup#tagging`, `/setup#lemon8`, …). Keys are still entered with `npm run setup` in a terminal; the page
-  no longer shows that instruction.
+  own (`/setup#tagging`, `/setup#lemon8`, …). Keys are entered with `npm run setup` in a terminal; the
+  DXT360 key can also be changed on the page by an admin (see "Changing the DXT360 API key").
 
 ## Key Influencers: personal, media and official accounts
 
@@ -412,7 +502,7 @@ name shown in the header is a setting: Setup → Connection, or `ACCOUNT_NAME` i
 `render.yaml` is a Blueprint for one web service with a persistent disk (Singapore, 1 CPU / 2 GB, 10 GB disk,
 deploys started by hand). It deploys nothing by itself: create it from the Render Dashboard → New → Blueprint.
 
-- **What you are asked for:** the DXT360 login and app code, the AI key, and a username and password for the login
+- **What you are asked for:** the DXT360 login and API key, the AI key, and the default user and admin for the login
   page. Render generates `APP_ACCESS_TOKEN`.
 - **First visit:** open `https://<service>.onrender.com/?key=<APP_ACCESS_TOKEN>` once, then sign in.
 - **What the app does differently when hosted:** the database goes to `DATA_DIR` (the disk); the service's own

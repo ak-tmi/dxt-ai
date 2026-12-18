@@ -1,10 +1,10 @@
-// DXT360 data API client (apigw.dxt360.app/client-sonar), the same API OrbitalHQ uses.
+// DXT360 data API client (apigw.dxt360.app/client-sonar), the same API the production app uses.
 // Auth: POST /login with Basic(username:password) + X-Apig-AppCode -> token (cached ~110 min, single-flight).
 // Data: GET /campaign and GET /latest (campaign_ids, start_ts, limit, token for the next page).
 const TIMEOUT_MS = 30_000;
 const TOKEN_TTL_MS = 110 * 60_000;
 
-export class DxtError extends Error {
+class DxtError extends Error {
   constructor(message, status) { super(message); this.status = status; }
 }
 
@@ -120,19 +120,4 @@ export function createDxtClient({ baseUrl, creds, fetchImpl = globalThis.fetch, 
       return { items: d.data_list || d.data || [], next: d.token || d.next_token || null, total: Number.isFinite(d.total) ? d.total : null };
     },
   };
-}
-
-// Page through /latest until there is no next token or `max` items are collected.
-export async function fetchAll(client, { campaignIds, startTs, max }) {
-  const out = [];
-  let cursor = null, total = null, pages = 0;
-  do {
-    const page = await client.latestPage({ campaignIds, startTs, limit: 100, cursor });
-    if (total === null) total = page.total;
-    out.push(...page.items);
-    cursor = page.next;
-    pages++;
-    if (!page.items.length) break;
-  } while (cursor && out.length < max && pages < 500);
-  return { items: out.slice(0, max), total, truncated: Boolean(cursor) && out.length >= max };
 }

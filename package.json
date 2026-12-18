@@ -1,8 +1,8 @@
 {
-  "name": "dxt360-orbital",
+  "name": "dxt360-ai",
   "version": "0.1.0",
   "private": true,
-  "description": "DXT360 analytics in the Orbital design language: a lightweight local prototype backed by the DXT360 data API and OpenRouter.",
+  "description": "DXT360 analytics with AI: a lightweight local prototype backed by the DXT360 data API and OpenRouter.",
   "type": "module",
   "engines": {
     "node": ">=22.13"
@@ -17,7 +17,6 @@
     "audit:secrets": "node scripts/check-secrets.mjs"
   },
   "dependencies": {
-    "d3": "7.9.2",
     "d3-cloud": "2.0.1",
     "htm": "3.1.1",
     "preact": "10.29.8"

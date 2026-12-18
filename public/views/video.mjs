@@ -47,8 +47,9 @@ export function VideoAnalysis({ m }) {
     api(`/api/video/${encodeURIComponent(m.id)}?${qs({ lang })}`).then((r) => { if (live) setD(r); }).catch(() => {});
     return () => { live = false; };
   }, [m.id, lang]);
-  if (!kind || !d) return null;
+  if (!kind) return null;
   const box = 'flex: none; border-radius: 16px; background: var(--surface2); border: 1px solid var(--border); padding: 14px; display: flex; flex-direction: column; gap: 10px; min-width: 0';
+  if (!d) return html`<div style=${box}><${Loading} label="Checking the video" /></div>`;
   if (!d.supported) return html`<div style=${`${box}; font-size: 12px; color: var(--muted)`}><div style=${LABEL}>What is said in the video</div>Not available for ${SITE[kind] || 'this platform'}: it does not give out the video file, so the sound cannot be analysed here. YouTube and X videos can.</div>`;
   const run = async (refresh) => {
     setBusy(true); setErr(null);
@@ -138,7 +139,7 @@ export function VideoNews() {
     ${kpi('No speech or unreadable', d.counts.noSpeech + d.counts.unreadable, d.counts.unreadable ? `${fmtN(d.counts.unreadable)} could not be read` : null)}
   </div>
   <p role="status" style="margin: 0; font-size: 12px; line-height: 1.5; color: var(--muted)">
-    ${d.auto.enabled ? html`Automatic summaries are on for today's videos (${creditsNumber(d.auto.spentUsd)} of ${fmtCredits(d.auto.capUsd)} used)${d.auto.capReached ? '; the limit is reached, so they are paused' : d.auto.error ? html`; <span style="color: var(--neg-text)">stopped: ${d.auto.error}</span>` : d.auto.running ? '; working now' : ''}.` : 'Automatic summaries are off; videos are summarised when you ask.'}
+    ${d.auto.enabled ? html`Automatic summaries are on for today's videos (${fmtCredits(d.auto.spentUsd)} of your AI credits used)${d.auto.capReached ? '; your AI credits are used up, so they are paused' : d.auto.error ? html`; <span style="color: var(--neg-text)">stopped: ${d.auto.error}</span>` : d.auto.running ? '; working now' : ''}.` : 'Automatic summaries are off; videos are summarised when you ask.'}
     ${' '}<a href="/setup#video-news" style="color: var(--accent-text); font-weight: 600">Programmes and automatic summaries</a>
   </p>
 

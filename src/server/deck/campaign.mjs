@@ -1,7 +1,7 @@
 // Layout of the Campaign Performance report: twelve pages, drawn with the shared page kit.
 import { textHeight, fitSize, clampLines, int, pc, signed, signedPc, perPost } from './text.mjs';
 import { shortDate } from './facts.mjs';
-import { createKit, num, up, pts, shortName, weekday, W, M, CW } from './kit.mjs';
+import { createKit, num, up, pts, shortName, weekday, M, CW } from './kit.mjs';
 
 export function campaignSlides({ facts: f, copy: c, theme, assets = {} }) {
   const b = f.burst, own = f.versus.find((v) => v.own);

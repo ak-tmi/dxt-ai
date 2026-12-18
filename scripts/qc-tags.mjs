@@ -82,7 +82,7 @@ check('grounding', 'pictures with no object listed', true, `${noObj} of ${imgTag
 // ---- D. pipeline status and spend
 check('pipeline', 'tagged + waiting = total (entities)', tagging.entities.tagged + tagging.entities.pending === tagging.entities.total);
 check('pipeline', 'tagged + waiting = total (pictures)', tagging.objects.tagged + tagging.objects.pending === tagging.objects.total);
-check('pipeline', 'spend is within the cap (one round of slack)', tagging.spentUsd <= tagging.capUsd + 0.02, `$${tagging.spentUsd.toFixed(4)} of $${tagging.capUsd.toFixed(2)}, ${tagging.calls} requests`);
+check('pipeline', 'spend stays within the AI credits left (one round of slack)', tagging.creditsLeftUsd >= -0.02, `$${tagging.spentUsd.toFixed(4)} spent on tagging, $${tagging.creditsLeftUsd.toFixed(2)} of AI credits left, ${tagging.calls} requests`);
 check('pipeline', 'no pipeline error', !tagging.error, tagging.error || '');
 check('pipeline', 'answers that could not be used', true, `${tagging.failed} since the server started`, true);
 

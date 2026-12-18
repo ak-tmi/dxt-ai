@@ -10,7 +10,7 @@
 import { CHANNELS } from './normalize.mjs';
 
 export const LEMON8 = 12;
-const UA = 'DXT360-Orbital/0.1 (media monitoring; reads public pages)';
+const UA = 'DXT360-AI/0.1 (media monitoring; reads public pages)';
 // Lemon8 answers "slow down" (HTTP 429) after a few dozen quick requests, so a run is small and slow, and a refusal
 // is followed by a cool-down during which nothing is asked.
 const MAX_HTML = 6 * 1024 * 1024, MAX_LIST_PAGES_PER_RUN = 12, MAX_POSTS_PER_RUN = 15, PAUSE_MS = 6000, COOL_DOWN_MS = 45 * 60_000, KEEP_DAYS = 95;

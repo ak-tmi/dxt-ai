@@ -1,5 +1,5 @@
 // Spokesperson & Figure: who speaks for the brand, who speaks about it, where nobody spoke, and who to put forward.
-import { createKit, num, shortName, CW, M } from './kit.mjs';
+import { createKit, num, CW, M } from './kit.mjs';
 import { int, pc, signed, fitSize, clampLines } from './text.mjs';
 import { stats, pct, termMatcher, postText, top3 } from './facts.mjs';
 import { wordsFrom } from './words.mjs';

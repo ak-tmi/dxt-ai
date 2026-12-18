@@ -2,7 +2,7 @@
 import { render } from 'preact';
 import { html, AppCtx, pref, useData, useState, useEffect } from './lib.mjs';
 import { I18N } from './i18n.mjs';
-import { Icon, Toast } from './components.mjs';
+import { Icon, Toast, Loading, ErrorBox } from './components.mjs';
 import { Home } from './views/home.mjs';
 import { MyData } from './views/mydata.mjs';
 import { Excluded } from './views/excluded.mjs';
@@ -13,12 +13,14 @@ import { Reports } from './views/reports.mjs';
 import { Exports } from './views/exports.mjs';
 import { Setup } from './views/setup.mjs';
 import { Header } from './header.mjs';
+import { Tour } from './tour.mjs';
 import { PrintMyData } from './views/print.mjs';
 import { PrintReport } from './views/deck.mjs';
 import { DashboardNew, DashboardView } from './views/dashboards.mjs';
 import { Comparison } from './views/compare.mjs';
 import { Entities } from './views/entities.mjs';
 import { Login } from './views/login.mjs';
+import { KeyChanged } from './views/connection.mjs';
 import { VideoNews } from './views/video.mjs';
 import { useQuota } from './views/integrations.mjs';
 
@@ -56,6 +58,7 @@ function App() {
   const [toast, setToast] = useState(null);
   const [agentOpen, setAgentOpen] = useState(false);
   const [agentSeed, setAgentSeed] = useState(null);
+  const [tour, setTour] = useState(false);
   const status = useData('/api/status');
   const camps = useData(status.data?.dxt360?.configured ? '/api/campaigns' : null);
   const quota = useQuota().data;
@@ -71,7 +74,11 @@ function App() {
   const campaigns = camps.data?.campaigns || [];
   const removedCampaigns = camps.data?.removed || [];
   const validIds = campaignIds.filter((id) => campaigns.some((c) => c.id === id));
-  const ctx = { t, lang, tz, theme, status: status.data, reloadStatus: status.reload, campaigns, removedCampaigns, reloadCampaigns: camps.reload, campaignIds: validIds, range, setRange, setCampaignIds, notify: setToast, navigate, openAgent: (q) => { setAgentSeed(typeof q === 'string' ? q : null); setAgentOpen(true); } };
+  // Every message that shows (an export or report done, a post deleted…) also lets the bell look for new items at once.
+  const notify = (x) => { setToast(x); if (x) dispatchEvent(new Event('notifications-changed')); };
+  // The tour starts by itself once, the first time the app opens in this browser with data to show.
+  useEffect(() => { if (status.data?.dxt360?.configured && !pref.get('tourSeen', false)) { const id = setTimeout(() => setTour(true), 1200); return () => clearTimeout(id); } return undefined; }, [status.data?.dxt360?.configured]);
+  const ctx = { t, lang, startTour: () => setTour(true), tz, theme, status: status.data, reloadStatus: status.reload, campaigns, removedCampaigns, reloadCampaigns: camps.reload, campaignIds: validIds, range, setRange, setCampaignIds, notify, navigate, openAgent: (q) => { setAgentSeed(typeof q === 'string' ? q : null); setAgentOpen(true); } };
   const View = ROUTES[path] || NotFound;
 
   // Print pages: just the sheet, without the header, banners, agent or toasts.
@@ -88,9 +95,10 @@ function App() {
     ${quota?.messages?.full ? html`<div class="banner" role="alert"><span><strong>Message quota full.</strong> New mentions are not being collected. Mark posts as noise or remove a campaign to free space.</span><a class="btn btn-sm" href="/setup#quota">Plan and quota</a></div>`
       : quota?.messages?.percent >= 90 ? html`<div class="banner banner-info" role="status"><span>Message quota is ${quota.messages.percent}% used (${quota.messages.remaining.toLocaleString('en-US')} left).</span><a class="btn btn-sm" href="/setup#quota">Plan and quota</a></div>` : null}
     <${Header} path=${path} lang=${lang} setLang=${setLang} theme=${theme} setTheme=${setTheme} />
-    <main id="main" class="page"><${View} /></main>
+    <main id="main" class="page">${status.data ? html`<${View} />` : status.error ? html`<${ErrorBox} error=${status.error} onRetry=${status.reload} />` : html`<${Loading} />`}</main>
     ${path !== '/agent' && status.data?.openrouter?.configured ? html`<${AgentWidget} open=${agentOpen} setOpen=${setAgentOpen} seed=${agentSeed} clearSeed=${() => setAgentSeed(null)} />` : null}
     <${Toast} toast=${toast} onClose=${() => setToast(null)} />
+    ${tour ? html`<${Tour} navigate=${navigate} onClose=${() => setTour(false)} />` : null}
   <//>`;
 }
 
@@ -114,6 +122,7 @@ function Root() {
   useEffect(() => { const on = () => s.reload(); addEventListener('signed-out', on); return () => removeEventListener('signed-out', on); }, []);
   if (!s.data) return s.error ? html`<div class="state state-error" role="alert" style="margin: 40px auto; max-width: 420px">The app could not be reached. <button type="button" class="btn" onClick=${s.reload}>Try again</button></div>` : null;
   if (s.data.loginEnabled && !s.data.authenticated) return html`<${Login} session=${s.data} onSignedIn=${s.reload} />`;
+  if (s.data.held) return html`<${KeyChanged} session=${s.data} />`;
   return html`<${App} />`;
 }
 

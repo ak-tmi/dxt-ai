@@ -1,10 +1,10 @@
 // Brand & Content Effectiveness: which messages, formats and posts earned attention, and what to repeat or stop.
 import { createKit, num, shortName, up, CW, M } from './kit.mjs';
-import { int, pc, signed, signedPc, perPost, fitSize, clampLines } from './text.mjs';
+import { int, pc, perPost, fitSize } from './text.mjs';
 import { SOCIAL, stats, change, pct, brief, distinct, byEngagement, shortDate } from './facts.mjs';
 import { wordsFrom } from './words.mjs';
 import { whole, each } from './copy.mjs';
-import { seeBase, seeOwn, seeBurst, seePost, DEFS } from './parts.mjs';
+import { seeBase, seeBurst, seePost, DEFS } from './parts.mjs';
 
 const formatOf = (m) => (m.media?.video || m.type === 'video' ? 'Video' : m.media?.images?.length || m.image || m.type === 'gallery' ? 'Picture' : 'Text only');
 const FORMATS = ['Video', 'Picture', 'Text only'];

@@ -4,7 +4,7 @@ import { HttpError } from '../http.mjs';
 import { parseJson, numbersIn } from './copy.mjs';
 import { cleanOutline, MAX_OWN, PAGES } from './pages.mjs';
 
-export const PERIODS = { today: 'yesterday', '7d': 'the last 7 full days', '30d': 'the last 30 full days' };
+const PERIODS = { today: 'yesterday', '7d': 'the last 7 full days', '30d': 'the last 30 full days' };
 const line = (x, n) => (typeof x === 'string' ? x.replace(/[\u0000-\u001f\u007f]+/g, ' ').replace(/\s+/g, ' ').trim().slice(0, n) : '');
 
 // types: [{ id, name, description, pages }]; looks: { default, list: [{ id, name }] }; current: the plan on the page, if any.

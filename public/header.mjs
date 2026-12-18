@@ -1,5 +1,5 @@
 // Header, ported from the canvas board markup (Home.dc.html <header>), bound to live state.
-import { html, useApp, useData, useState, useRef, useEffect, useOutside, pref, fmtTime, fmtN, fmtCredits, creditsNumber, toCredits, fromCredits, api } from './lib.mjs';
+import { html, useApp, useData, useState, useRef, useEffect, useOutside, pref, fmtTime, fmtN, creditsNumber, toCredits, fromCredits, api } from './lib.mjs';
 
 const svg = (d, size = 16, extra = '') => html`<svg aria-hidden="true" width=${size} height=${size} viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style=${extra}>${d}</svg>`;
 const I = {
@@ -56,7 +56,7 @@ function SignOut({ style, tile }) {
   const s = useData('/api/session');
   if (!s.data?.loginEnabled) return null;
   const out = async () => { try { await api('/api/logout', { method: 'POST', body: {} }); } finally { dispatchEvent(new Event('signed-out')); } };
-  return html`<button type="button" style=${style} onClick=${out}><span style=${tile}>${svg(html`<path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4M16 17l5-5-5-5M21 12H9"/>`)}</span><span style="flex: 1">Sign out${s.data.user ? ` (${s.data.user})` : ''}</span></button>`;
+  return html`<button type="button" style=${style} onClick=${out}><span style=${tile}>${svg(html`<path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4M16 17l5-5-5-5M21 12H9"/>`)}</span><span style="flex: 1">Sign out${s.data.user ? ` (${s.data.user}${s.data.role === 'admin' ? ', admin' : ''})` : ''}</span></button>`;
 }
 
 // Total data: how many mentions and retrieved comments the app holds, as a ring against the plan's message quota. Opens Plan and quota.
@@ -140,7 +140,18 @@ function UsageGauge() {
 }
 
 export function Header({ path, lang, setLang, theme, setTheme }) {
-  const { t, status, tz } = useApp();
+  const { t, status, tz, notify, reloadStatus, startTour } = useApp();
+  // Sync now: newest posts from DXT360 straight away; every open data view then reloads ('data-synced').
+  const [syncing, setSyncing] = useState(false);
+  const syncNow = async () => {
+    if (syncing) return;
+    setSyncing(true);
+    try {
+      const r = await api('/api/sync/now', { method: 'POST', body: {} });
+      notify?.({ msg: r.paused ? 'The message quota is full, so nothing new is collected. Free up space first.' : r.added ? `Synced: ${fmtN(r.added)} new ${r.added === 1 ? 'post' : 'posts'} from DXT360.` : r.recent ? 'Already synced in the last few seconds. Up to date.' : 'Synced. No new posts since the last check.' });
+      reloadStatus?.(); dispatchEvent(new Event('data-synced')); dispatchEvent(new Event('quota-changed'));
+    } catch (e) { notify?.({ msg: e.message }); reloadStatus?.(); } finally { setSyncing(false); }
+  };
   // The account's name (set in Setup) and its initials for the round badges.
   const accountName = status?.account?.name || 'DXT360 Analytics';
   const badge = accountName.split(/\s+/).filter(Boolean).slice(0, 2).map((w) => [...w][0]).join('').toUpperCase() || 'DA';
@@ -153,13 +164,26 @@ export function Header({ path, lang, setLang, theme, setTheme }) {
   const navBtn = (on) => `height: 36px; padding: 0 10px 0 14px; border-radius: 999px; border: 0; background: ${on ? 'var(--pill-bg)' : 'transparent'}; color: ${on ? 'var(--pill-text)' : 'var(--muted)'}; font-weight: ${on ? 600 : 500}; font-size: 14px; display: inline-flex; align-items: center; gap: 4px; white-space: nowrap`;
 
   // Notifications: things this app did for you (exports and AI reports), newest first.
-  const exps = useData(notif.open ? '/api/exports' : null);
-  const reps = useData(notif.open ? '/api/reports' : null);
-  const seen = pref.get('notifSeen', 0);
-  const items = [
+  // Loaded all the time (and every minute) so the bell can show how many are unread.
+  const exps = useData('/api/exports'), reps = useData('/api/reports');
+  useEffect(() => {
+    const on = () => { exps.reload(); reps.reload(); };
+    const id = setInterval(on, 60_000);
+    addEventListener('notifications-changed', on);
+    return () => { clearInterval(id); removeEventListener('notifications-changed', on); };
+  }, []);
+  // Unread = newer than the last time the panel was opened. While it is open, what was unread stays highlighted.
+  const [seen, setSeen] = useState(() => pref.get('notifSeen', 0));
+  const [lit, setLit] = useState(seen);
+  const all = [
     ...(exps.data?.exports || []).map((x) => ({ at: x.createdAt, title: 'Export ready', body: `${x.name} · ${x.rows.toLocaleString('en-US')} rows`, href: '/exports', cta: 'Open exports', icon: I.down })),
     ...(reps.data?.reports || []).map((x) => ({ at: x.createdAt, title: 'Report written', body: x.title, href: '/reports', cta: 'Read report', icon: I.file })),
-  ].sort((a, b) => b.at - a.at).slice(0, 12);
+  ].sort((a, b) => b.at - a.at);
+  const items = all.slice(0, 12), unread = all.filter((x) => x.at > seen).length;
+  const openNotif = () => {
+    if (!notif.open) { setLit(seen); const at = Date.now(); pref.set('notifSeen', at); setSeen(at); exps.reload(); reps.reload(); }
+    notif.toggle();
+  };
   const synced = status?.sync?.syncedAt ? `Synced from DXT360 at ${fmtTime(status.sync.syncedAt, tz, { date: false })}` : t.synced;
   const ai = status?.openrouter;
 
@@ -197,22 +221,23 @@ export function Header({ path, lang, setLang, theme, setTheme }) {
   <div class="hdr-right" style="display: flex; flex-wrap: wrap; justify-content: flex-end; align-items: center; gap: 6px">
     <${UsageGauge} />
     <${DataGauge} />
-    <span class="glass ic" role="img" aria-label=${synced} title=${synced} style="position: relative; color: var(--accent-text)">${svg(I.sync)}<span aria-hidden="true" style=${`position: absolute; right: 7px; top: 7px; width: 8px; height: 8px; border-radius: 999px; background: ${status?.sync?.error ? 'var(--neg)' : 'var(--cta)'}; box-shadow: 0 0 0 2px var(--surface2)`}></span></span>
+    <button type="button" class="glass ic" onClick=${syncNow} disabled=${syncing} aria-label=${syncing ? 'Syncing with DXT360…' : `${synced}. Sync now`} title=${syncing ? 'Syncing with DXT360…' : `${synced}. Click to sync now`} style="position: relative; color: var(--accent-text)"><span class=${syncing ? 'spin-slow' : ''} style="display: inline-flex">${svg(I.sync)}</span><span aria-hidden="true" style=${`position: absolute; right: 7px; top: 7px; width: 8px; height: 8px; border-radius: 999px; background: ${status?.sync?.error ? 'var(--neg)' : 'var(--cta)'}; box-shadow: 0 0 0 2px var(--surface2)`}></span></button>
     <div style="position: relative" ref=${help.ref}>
       <button type="button" class="glass ic" onClick=${help.toggle} aria-haspopup="menu" aria-expanded=${help.open} aria-label=${t.help} title=${t.help}>${svg(I.help)}</button>
       ${help.open ? html`<div role="menu" aria-label=${t.helpT} class="hdr-pop" style=${`${POP} right: 0; width: min(280px, calc(100vw - 28px)); box-sizing: border-box; border-radius: 18px; padding: 8px; text-align: left`}>
         <div style="padding: 8px 10px 6px; font-family: var(--font-d); font-weight: 700; font-size: 15px">${t.helpT}</div>
         <a role="menuitem" href="/agent" onClick=${help.close} style=${ROW}><span style=${`${TILE}; background: var(--cta-soft)`}>${svg(I.spark)}</span><span style="flex: 1">${t.askAgent}</span></a>
         <a role="menuitem" href="/setup" onClick=${help.close} style=${ROW}><span style=${TILE}>${svg(I.gear)}</span><span style="flex: 1">${t.setup}</span></a>
+        <button type="button" role="menuitem" onClick=${() => { help.close(); startTour?.(); }} style=${`${ROW}; width: 100%; border: 0; background: transparent; font: inherit; color: inherit; cursor: pointer; text-align: left`}><span style=${TILE}>${svg(html`<circle cx="12" cy="12" r="9"/><path d="m15.5 8.5-2 5-5 2 2-5z"/>`)}</span><span style="flex: 1">Take the tour</span></button>
       </div>` : null}
     </div>
     <div style="position: relative" ref=${notif.ref}>
-      <button type="button" class="glass ic" onClick=${() => { notif.toggle(); pref.set('notifSeen', Date.now()); }} aria-haspopup="dialog" aria-expanded=${notif.open} aria-label=${t.notif} title=${t.notif} style="position: relative">${svg(I.bell)}</button>
+      <button type="button" class="glass ic" onClick=${openNotif} aria-haspopup="dialog" aria-expanded=${notif.open} aria-label=${unread ? `${t.notif}: ${unread} unread` : t.notif} title=${unread ? `${t.notif}: ${unread} unread` : t.notif} style="position: relative">${svg(I.bell)}${unread ? html`<span class="bell-count" aria-hidden="true">${unread > 9 ? '9+' : unread}</span>` : null}</button>
       ${notif.open ? html`<div role="dialog" aria-label=${t.notifT} class="hdr-pop" style=${`${POP} right: 0; width: min(400px, calc(100vw - 28px)); box-sizing: border-box; border-radius: 18px; overflow: hidden; text-align: left`}>
         <div style="padding: 14px 16px 10px; border-bottom: 1px solid var(--border)"><span style="font-family: var(--font-d); font-weight: 700; font-size: 16px">${t.notifT}</span></div>
         <div style="max-height: 420px; overflow-y: auto">
           ${!items.length ? html`<p style="margin: 0; padding: 20px 16px; font-size: 13px; color: var(--muted)">Nothing yet. Exports and reports you make show up here.</p>` : items.map((nx) => html`
-            <div style=${`display: flex; gap: 12px; padding: 12px 16px; border-bottom: 1px solid var(--border); background: ${nx.at > seen ? 'var(--cta-soft)' : 'transparent'}`}>
+            <div style=${`display: flex; gap: 12px; padding: 12px 16px; border-bottom: 1px solid var(--border); background: ${nx.at > lit ? 'var(--cta-soft)' : 'transparent'}`}>
               <span style="flex: none; width: 34px; height: 34px; border-radius: 999px; background: var(--cta-soft); color: var(--accent-text); display: inline-flex; align-items: center; justify-content: center">${svg(nx.icon)}</span>
               <div style="flex: 1; min-width: 0">
                 <div style="font-size: 13px; font-weight: 700">${nx.title}</div>

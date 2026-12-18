@@ -1,5 +1,5 @@
 // Counting shared by the report types. Pure functions, no I/O.
-import { stats, change, brief, distinct, byEngagement, pct, top3 } from './facts.mjs';
+import { stats, change, brief, distinct, byEngagement, pct } from './facts.mjs';
 import { whole, each } from './copy.mjs';
 
 export const NEWS = new Set([3, 8, 9, 10]);
@@ -55,4 +55,3 @@ export const DEFS = (f, unit = 'mentions') => ({
   net: ['Net sentiment', 'Positive minus negative, per 100 mentions. Tone is scored by software and can misread jokes and sarcasm.'],
   language: ['Language', 'The language a post is written in. A language is not a country: English and Spanish posts come from many markets.'],
 });
-export const top3channels = top3;

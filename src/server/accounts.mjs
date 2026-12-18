@@ -77,7 +77,7 @@ Reply with JSON only, one item per account with the same i: {"results":[{"i":0,"
 ${lines.join('\n')}
 </accounts>` },
     ] });
-    await tagger.charge(r.model, r.usage);
+    await tagger.charge(r.model, r.usage, 'accounts');
     const types = r.cut ? null : parseTypes(r.text, batch.length);
     // An unusable answer keeps the rule's guess but is not asked again in this run.
     batch.forEach((a, i) => { const k = key(a.channelId, a.author); queue.delete(k); asked.add(k); if (types?.[i]) store.setAccountType(key(a.channelId, a.author), types[i], 'ai'); });

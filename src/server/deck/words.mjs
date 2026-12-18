@@ -16,7 +16,7 @@ const RULES = (brand) => [
   'Actions: exactly 4, concrete enough to brief tomorrow, each following from a figure in <facts>. "do" starts with a verb. "measure" says which figure to watch in the next report, without a made-up target.',
   'Never admit fault, promise compensation, or say what the company is doing unless the posts report it.',
 ];
-export const ACTIONS = { do: [70, 'starts with a verb', true], why: [150, 'the evidence'], measure: [80, 'the figure to watch', true] };
+const ACTIONS = { do: [70, 'starts with a verb', true], why: [150, 'the evidence'], measure: [80, 'the figure to watch', true] };
 export const ACTION_LIMITS = Object.fromEntries(Object.entries(ACTIONS).map(([k, [max]]) => [`actions.items.*.${k}`, max]));
 const get = (o, path) => path.split('.').reduce((x, k) => x?.[k], o);
 const put = (o, path, v) => { const ks = path.split('.'), last = ks.pop(); let x = o; for (const k of ks) x = x[k] ||= {}; x[last] = v; };

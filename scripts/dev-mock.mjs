@@ -3,12 +3,16 @@
 import { startMock } from './mock-dxt360.mjs';
 import { createServer } from '../src/server/index.mjs';
 import path from 'node:path';
-import { DATA_DIR } from '../src/server/config.mjs';
+import { DATA_DIR, ROOT } from '../src/server/config.mjs';
+import { appEnv } from '../src/server/secrets.mjs';
 
 const mockPort = Number(process.env.MOCK_PORT || 5361);
 await startMock(mockPort);
+const own = appEnv(ROOT);
 const env = {
-  ...process.env,
+  ...own,
+  // Without sign-in accounts in the environment the mock opens without sign-in: its data is synthetic.
+  LOGIN: own.LOGIN ?? (own.LOGIN_PASSWORD || own.ADMIN_PASSWORD ? '1' : '0'),
   DEMO_MODE: '1',
   PORT: process.env.PORT || '5360',
   DXT360_BASE_URL: `http://127.0.0.1:${mockPort}`,

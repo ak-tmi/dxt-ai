@@ -1,5 +1,5 @@
 // Noise: posts marked as noise in My Data, kept 30 days so they can be restored. Ported from the canvas board (DeletedPosts.dc.html), on live data.
-import { html, useApp, useData, api, useState, CHANNELS, CHANNEL_ORDER, CHANNEL_COLOR, SENT_TONE, initials, safeUrl } from '../lib.mjs';
+import { html, useApp, useData, api, useState, CHANNELS, CHANNEL_ORDER, SENT_TONE, safeUrl } from '../lib.mjs';
 import { Loading, ErrorBox, Avatar, CampTag, PostTime, LangTag } from '../components.mjs';
 import { SubNav, useSideCounts } from './mydata.mjs';
 import { ConfirmDialog } from './postactions.mjs';
@@ -24,7 +24,6 @@ export function Deleted() {
   const n = selShown.length;
   const fmt = (ms) => new Intl.DateTimeFormat('en-GB', { timeZone: tz, day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }).format(new Date(ms));
   const fmtD = (ms) => new Intl.DateTimeFormat('en-GB', { timeZone: tz, day: 'numeric', month: 'short', year: 'numeric' }).format(new Date(ms));
-  const campName = (id) => campaigns.find((c) => c.id === id)?.name || id;
   const after = () => { setSel([]); setConfirm(false); reload(); side.reloadCounts(); };
   const restore = async (ids) => { await api('/api/deleted/restore', { method: 'POST', body: { ids } }); notify({ msg: `${ids.length} ${ids.length === 1 ? 'post' : 'posts'} restored to My Data.` }); after(); };
   const purge = async () => { await api('/api/deleted/purge', { method: 'POST', body: { ids: selShown } }); notify({ msg: `${n} ${n === 1 ? 'post' : 'posts'} permanently deleted.` }); after(); };

@@ -87,7 +87,7 @@ function usePointSummary(req) {
 // PRE_PER_CHART points of a chart and PRE_PER_MINUTE requests a minute are pre-written; the rest are written on
 // hover as before. It waits while the tab is hidden, pauses a minute when the service is rate limiting, and
 // stops for the page when the AI allowance is used up or the AI key is missing.
-export const PREWRITE = { width: 3, perChart: 6, perMinute: 10, delayMs: 1500 };
+const PREWRITE = { width: 3, perChart: 6, perMinute: 10, delayMs: 1500 };
 const preThrottle = createThrottle({ perMinute: PREWRITE.perMinute }); // one limit for every chart on the page
 export function usePrewritePoints(reqs, on) {
   const sig = on && reqs.length ? reqs.map((r) => JSON.stringify(r)).join('\n') : '';

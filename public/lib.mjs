@@ -14,7 +14,7 @@ export const pref = {
 };
 
 // ---- API
-export class ApiError extends Error { constructor(message, status) { super(message); this.status = status; } }
+class ApiError extends Error { constructor(message, status) { super(message); this.status = status; } }
 
 // AI generations spend from the allowance; the header gauge listens for this event to refresh.
 const isAiPath = (p) => p.startsWith('/api/ai/') || p === '/api/reports';
@@ -127,9 +127,7 @@ export function fmtTime(iso, tz, { date = true, time = true } = {}) {
   if (time) Object.assign(o, { hour: '2-digit', minute: '2-digit' });
   return new Intl.DateTimeFormat('en-GB', o).format(new Date(iso));
 }
-export const fmtDateMs = (ms, tz) => fmtTime(new Date(ms).toISOString(), tz, { time: false });
 
-export const RANGE_KEYS = [['today', 'today'], ['7d', 'd7'], ['30d', 'd30'], ['60d', 'd60'], ['90d', 'd90']];
 export const SENT_TONE = {
   positive: ['var(--pos-soft)', 'var(--pos-text)'], neutral: ['var(--neu-soft)', 'var(--neu-text)'],
   negative: ['var(--neg-soft)', 'var(--neg-text)'], null: ['var(--chip)', 'var(--label)'],

@@ -5,11 +5,12 @@ import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import zlib from 'node:zlib';
+import { searchTerms, hasWildcard, termSource, literalParts, queryMatcher } from '../../public/search.mjs';
 
 // Mentions are stored split in two: a compact record (every field, text cut to a preview) that the app keeps in
 // memory and slices per period, and the full text, which stays in SQLite and is read only for search, exports
 // and an opened post. The raw API item is kept compressed so a mapping change can be re-applied locally.
-export const PREVIEW = 600;
+const PREVIEW = 600;
 const lite = (m) => ({ ...m, text: (m.text || '').length > PREVIEW ? m.text.slice(0, PREVIEW) : (m.text || ''), textLen: (m.text || '').length });
 const searchTitle = (m) => (m.title || '').toLowerCase();
 // A video's length as the speech model reported it, or the time of the last spoken line when that is later (the
@@ -21,6 +22,11 @@ export function videoLength(length, transcript) {
   return last && secs(last) > secs(length) ? last : length || last || null;
 }
 const searchAuthor = (m) => `${m.author || ''} ${m.handle || ''}`.toLowerCase();
+
+// What a change of DXT360 account removes (see resetData); every other table and setting stays.
+export const RESET_TABLES = ['mentions', 'post_links', 'post_stats', 'live_metrics', 'comments', 'comment_runs', 'follows', 'post_checks', 'tags', 'image_tags', 'account_types',
+  'video_transcripts', 'video_summaries', 'deleted', 'excluded', 'exports', 'ai_summaries', 'dashboards', 'reports', 'report_assets', 'report_revisions', 'api_keys', 'webhooks', 'webhook_deliveries'];
+const RESET_KV = ['coveredFrom', 'tailCursor', 'lastHead', 'backStopped', 'exhausted', 'linksIndexed', 'removedCampaigns', 'brandRoles', 'lemon8Last', 'lemon8Cursor', 'deckBegun', 'spikeHour'];
 
 export function openStore(file, { retentionDays = 30, now = () => Date.now() } = {}) {
   if (file !== ':memory:') fs.mkdirSync(path.dirname(file), { recursive: true, mode: 0o700 });
@@ -89,6 +95,13 @@ export function openStore(file, { retentionDays = 30, now = () => Date.now() } =
       id TEXT PRIMARY KEY, title TEXT NOT NULL, spec TEXT NOT NULL, created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL);
   `);
   // Unicode-aware lowercase for full-text search (SQLite's lower() only folds A-Z, missing letters like Đ or Ö).
+  const wres = new Map();
+  db.function('wmatch', { deterministic: true }, (text, src) => {
+    if (text == null) return 0;
+    let re = wres.get(src);
+    if (!re) { if (wres.size > 200) wres.clear(); re = new RegExp(src, 'iu'); wres.set(src, re); }
+    return re.test(text) ? 1 : 0;
+  });
   const LOWER = typeof db.function === 'function' ? (db.function('ulower', { deterministic: true }, (x) => (x == null ? x : String(x).toLowerCase())), 'ulower') : 'lower';
   // Columns added for the split storage; existing rows are converted once (see migrate below).
   // What a request to the report agent cost, and its wording as a change for every new report, once asked for (added later).
@@ -130,9 +143,12 @@ export function openStore(file, { retentionDays = 30, now = () => Date.now() } =
   const readMem = new Map();
   let sentVer = null;
   const reads = (job) => { if (!readMem.has(job)) readMem.set(job, new Map(db.prepare('SELECT id, ver, v FROM post_checks WHERE job = ?').all(job).map((r) => [r.id, { ver: r.ver, v: r.v === null ? null : JSON.parse(r.v) }]))); return readMem.get(job); };
-  const original = (m) => { if (m.sentiment0 === undefined) return m; const { sentiment0, ...x } = m; return { ...x, sentiment: sentiment0 }; };
+  const original = (m) => { if (m.sentiment0 === undefined) return m; const { sentiment0, verified, ...x } = m; return { ...x, sentiment: sentiment0 }; };
+  // A sentiment a person set by hand (job 'sentiment_manual') wins over both: it is a correction of the label.
   const withSentiment = (m) => {
-    const base = original(m), r = sentVer ? reads('sentiment').get(m.id) : null;
+    const base = original(m), h = reads('sentiment_manual').get(m.id)?.v;
+    if (h?.s) return { ...base, sentiment: h.s, sentiment0: base.sentiment, verified: true };
+    const r = sentVer ? reads('sentiment').get(m.id) : null;
     return r?.v && r.ver === sentVer ? { ...base, sentiment: r.v, sentiment0: base.sentiment } : base;
   };
   let followMem = null;
@@ -196,7 +212,31 @@ export function openStore(file, { retentionDays = 30, now = () => Date.now() } =
   };
   return {
     accountKey,
+    // Posts without the ones marked as noise and those of excluded accounts.
+    visible(items) {
+      const ex = this.excludedKeys(), del = this.deletedIds(); if (!ex.size && !del.size) return items;
+      return items.filter((m) => !del.has(m.id) && !(ex.size && ex.has(accountKey(m.channelId, m.author))));
+    },
     close: () => db.close(),
+    // ---- starting again with another DXT360 account: everything collected from DXT360 or made from it goes, and so do
+    // the API keys and webhooks, which would otherwise pass the new account's posts to whoever had the old one's.
+    // Settings stay: credits used and limits, rules and prompts, report look and templates, account name, sign-in.
+    resetCounts() {
+      const n = (sql) => db.prepare(sql).get().n;
+      return { posts: n('SELECT COUNT(*) n FROM mentions'), reports: n('SELECT COUNT(*) n FROM reports'), dashboards: n('SELECT COUNT(*) n FROM dashboards'), summaries: n('SELECT COUNT(*) n FROM ai_summaries'),
+        exports: n('SELECT COUNT(*) n FROM exports'), noise: n('SELECT COUNT(*) n FROM deleted'), excluded: n('SELECT COUNT(*) n FROM excluded'), keys: n('SELECT COUNT(*) n FROM api_keys WHERE revoked = 0'), webhooks: n('SELECT COUNT(*) n FROM webhooks') };
+    },
+    resetData(keyMark) {
+      db.exec('BEGIN IMMEDIATE');
+      try {
+        for (const t of RESET_TABLES) db.exec(`DELETE FROM ${t}`);
+        db.prepare(`DELETE FROM kv WHERE k IN (${RESET_KV.map(() => '?').join(', ')}) OR k LIKE 'removedAt:%' OR k LIKE 'deckReading%'`).run(...RESET_KV);
+        this.kvSet('dxtKeyMark', keyMark);
+        db.exec('COMMIT');
+      } catch (e) { db.exec('ROLLBACK'); throw e; }
+      // Give the space back, so the old posts are not left behind in the file either.
+      if (file !== ':memory:') { try { db.exec('VACUUM; PRAGMA wal_checkpoint(TRUNCATE);'); } catch { /* the data is gone; only the space is not back yet */ } }
+    },
 
     // ---- synced DXT360 mentions
     hasMention: (id) => Boolean(q.has.get(id)),
@@ -265,12 +305,21 @@ export function openStore(file, { retentionDays = 30, now = () => Date.now() } =
         .run(f.id, f.startedAt, f.slot, f.nextAt ?? null, f.status, f.runs, f.lastAt ?? null, f.error ?? null);
       this.follows().set(f.id, { error: null, lastAt: null, nextAt: null, ...f });
     },
-    removeFollow(id) { this.follows().delete(id); return db.prepare('DELETE FROM follows WHERE id = ?').run(id).changes > 0; },
     // The whole post, full text included (for an opened post, exclusions and deletions).
     getMention(id) { const r = q.get.get(id); if (!r) return null; const m = withSentiment(JSON.parse(r.data)); return { ...m, text: r.body ?? m.text }; },
     fullText(id) { return q.body.get(id)?.body ?? null; },
     // Compact records (text cut to a preview) from `ts` on, newest first, from memory: no database read.
     mentionsSince(ts) { const mm = memLoad(); return mm.items.slice(0, firstOlder(mm.ts, ts)); },
+    // Where the stored posts end now, and the posts stored after such a mark (newest first). An update of a post keeps
+    // its place, so only posts that arrived later count.
+    storedMark() { return Number(db.prepare('SELECT MAX(rowid) n FROM mentions').get().n) || 0; },
+    // Posts stored after a mark, newest first. A few: looked up and sorted; many: picked from the index, which is
+    // already in date order (sorting hundreds of thousands by parsed dates took seconds).
+    mentionsStoredAfter(mark) {
+      const mm = memLoad(), rows = db.prepare('SELECT id FROM mentions WHERE rowid > ?').all(mark);
+      if (rows.length > 2000) { const ids = new Set(rows.map((r) => r.id)); return mm.items.filter((m) => ids.has(m.id)); }
+      return rows.map((r) => mm.idx.get(r.id)).filter(Boolean).sort((a, b) => Date.parse(b.publishedAt) - Date.parse(a.publishedAt) || 0);
+    },
     // The newest compact records of one channel (for the Lemon8 list in Setup).
     channelItems(channelId, limit = 30) { const out = []; for (const m of memLoad().items) if (m.channelId === channelId) { out.push(m); if (out.length >= limit) break; } return out; },
     // ---- account types (person, media, org): decided by a person or by AI; everything else is guessed by rule
@@ -291,6 +340,30 @@ export function openStore(file, { retentionDays = 30, now = () => Date.now() } =
     rawOf(id) { const r = db.prepare('SELECT raw FROM mentions WHERE id = ?').get(id); if (!r?.raw) return null; try { return JSON.parse(zlib.inflateRawSync(r.raw).toString()); } catch { return null; } },
     countChannel(channelId) { let n = 0; for (const m of memLoad().items) if (m.channelId === channelId) n++; return n; },
     mentionCount() { return db.prepare('SELECT COUNT(*) AS n FROM mentions').get().n; },
+    // Remove posts for good (an erased upload): the post, its figures, comments, follows, checks and AI tags.
+    removeMentions(ids) {
+      if (!ids.length) return 0;
+      const gone = new Set(ids);
+      let n = 0;
+      db.exec('BEGIN');
+      try {
+        const del = db.prepare('DELETE FROM mentions WHERE id = ?');
+        for (const id of gone) n += del.run(id).changes;
+        for (const [t, c] of [['post_links', 'id'], ['post_stats', 'post_id'], ['live_metrics', 'id'], ['comments', 'post_id'], ['comment_runs', 'post_id'], ['follows', 'id'], ['post_checks', 'id'], ['tags', 'id']]) {
+          const st = db.prepare(`DELETE FROM ${t} WHERE ${c} = ?`);
+          for (const id of gone) st.run(id);
+        }
+        db.exec('COMMIT');
+      } catch (e) { db.exec('ROLLBACK'); throw e; }
+      followMem = null; liveMem = null; readMem.clear(); commentMem = null; commentRev++;
+      if (tagMem) for (const id of gone) tagMem.delete(id);
+      if (mem) {
+        const keep = [], ts = [];
+        for (let i = 0; i < mem.items.length; i++) if (!gone.has(mem.items[i].id)) { keep.push(mem.items[i]); ts.push(mem.ts[i]); } else mem.idx.delete(mem.items[i].id);
+        mem.items = keep; mem.ts = ts;
+      }
+      return n;
+    },
     pruneMentions(beforeTs) {
       const n = db.prepare('DELETE FROM mentions WHERE ts < ?').run(beforeTs).changes;
       if (n) {
@@ -301,27 +374,53 @@ export function openStore(file, { retentionDays = 30, now = () => Date.now() } =
       return n;
     },
     // Keyword search over the full text in SQLite: OR of terms ("quoted phrases" match exactly), case-insensitive.
-    // scope: all | mentions (title and text) | authors. Returns the matching ids from `ts` on.
+    // scope: all (authors, title and text, AI tags) | mentions (title and text) | authors | tags (AI tags only).
+    // Returns the matching ids from `ts` on (tag matches may include older ids; callers intersect with a period).
     searchIds(ts, query, scope = 'all') {
-      const terms = [];
-      String(query || '').replace(/"([^"]+)"|([^\s,]+)/g, (_, a, b) => { terms.push((a || b).toLowerCase()); return ''; });
+      const terms = searchTerms(query);
       if (!terms.length) return null;
+      const tagged = scope === 'all' || scope === 'tags' ? this.tagSearch(query) : null;
+      if (scope === 'tags') return tagged;
       // Title and author have small lowercase columns; the full text is lowercased at query time (the ts index
       // narrows it to the period first), which avoids storing a second copy of every post.
       // Plain-letter terms use SQLite's LIKE on the text (fast, case-insensitive for A-Z); terms with other
       // letters (Đ, Ö, Thai…) use the Unicode lowercase function, which is slower but exact.
+      // Wildcard terms (* and ?) are tested with a regular expression; on the full text, LIKE on the term's literal
+      // pieces narrows the candidates first so the expression runs on few posts.
       const parts = [], args = [];
-      for (const t of terms.slice(0, 20)) {
+      const like = (s) => s.replace(/[\\%_]/g, (c) => `\\${c}`);
+      for (const t of terms) {
+        if (hasWildcard(t)) {
+          const src = termSource(t), lit = literalParts(t), ascii = /^[\x20-\x7e]*$/.test(t);
+          if (scope !== 'mentions') { parts.push('wmatch(s_author, ?)'); args.push(src); }
+          if (scope !== 'authors') {
+            parts.push('wmatch(s_title, ?)'); args.push(src);
+            if (ascii) { parts.push("(body LIKE ? ESCAPE '\\' AND wmatch(body, ?))"); args.push(`%${lit.map(like).join('%')}%`, src); }
+            else { parts.push(`(instr(${LOWER}(body), ?) > 0 AND wmatch(body, ?))`); args.push(lit.sort((a, b) => b.length - a.length)[0], src); }
+          }
+          continue;
+        }
         const ascii = /^[\x20-\x7e]*$/.test(t);
         if (scope !== 'mentions') { parts.push('instr(s_author, ?) > 0'); args.push(t); }
         if (scope !== 'authors') {
           parts.push('instr(s_title, ?) > 0'); args.push(t);
-          if (ascii) { parts.push("body LIKE ? ESCAPE '\\'"); args.push(`%${t.replace(/[\\%_]/g, (c) => `\\${c}`)}%`); }
+          if (ascii) { parts.push("body LIKE ? ESCAPE '\\'"); args.push(`%${like(t)}%`); }
           else { parts.push(`instr(${LOWER}(body), ?) > 0`); args.push(t); }
         }
       }
       const where = parts.join(' OR ');
-      return new Set(db.prepare(`SELECT id FROM mentions WHERE ts >= ? AND (${where})`).all(ts, ...args).map((r) => r.id));
+      const ids = new Set(db.prepare(`SELECT id FROM mentions WHERE ts >= ? AND (${where})`).all(ts, ...args).map((r) => r.id));
+      if (tagged) for (const id of tagged) ids.add(id);
+      return ids;
+    },
+    // Posts whose AI tags (entity names or objects in the picture) hold a term as whole words: "car" finds the
+    // tags "car" and "sports car", not "carpet"; wildcards work as in the text search. Case is ignored.
+    tagSearch(query) {
+      const hit = queryMatcher(query, { whole: true });
+      const out = new Set();
+      if (!hit) return out;
+      for (const [id, t] of this.tags()) if ((t.e || []).some(([, n]) => hit(n)) || (t.o || []).some(hit)) out.add(id);
+      return out;
     },
     // Re-apply the mapping to every stored mention that has its raw API item kept. Returns how many were
     // re-mapped and how many have no raw item (stored before raw items were kept).
@@ -504,7 +603,32 @@ export function openStore(file, { retentionDays = 30, now = () => Date.now() } =
       const all = reads(job);
       db.prepare('INSERT INTO post_checks (job, id, ver, v, at) VALUES (?, ?, ?, ?, ?) ON CONFLICT(job, id) DO UPDATE SET ver = excluded.ver, v = excluded.v, at = excluded.at').run(job, id, ver, v === null ? null : JSON.stringify(v), now());
       all.set(id, { ver, v });
-      if (job === 'sentiment' && mem) { const m = mem.idx.get(id); if (m) swap(m, withSentiment(m)); }
+      if ((job === 'sentiment' || job === 'sentiment_manual') && mem) { const m = mem.idx.get(id); if (m) swap(m, withSentiment(m)); }
+    },
+    // Set the sentiment of posts by hand (null = automatic again). Kept apart from the post, so a re-sync from DXT360
+    // does not undo it; removed with the rest of the data when the API key changes.
+    setSentiment(ids, sentiment, by) {
+      const at = now();
+      db.exec('BEGIN');
+      try { for (const id of ids) this.setRead('sentiment_manual', id, 'v1', sentiment ? { s: sentiment, by: by || null, at } : null); db.exec('COMMIT'); } catch (e) { db.exec('ROLLBACK'); throw e; }
+    },
+    // Where the sentiment shown for a post comes from, and the reason DXT360 gave for its own label.
+    sentimentInfo(id) {
+      const m = this.getMention(id);
+      if (!m) return null;
+      const raw = this.rawOf(id) || {}, h = reads('sentiment_manual').get(id)?.v || null;
+      const c = sentVer ? reads('sentiment').get(id) : null, custom = c?.v && c.ver === sentVer ? c.v : null;
+      const info = String(raw.sentiment_info_s || '').replace(/\s+/g, ' ').trim();
+      // "Transformers model" is not a reason: DXT360's standard model labels without writing one.
+      const standard = info === 'Transformers model' || /^transformers?\b/i.test(raw.sentiment_model_s || '');
+      const conf = Number(raw.nlp_confidence_score_f);
+      return {
+        shown: m.sentiment || null,
+        source: h?.s ? 'manual' : custom ? 'custom' : 'dxt360',
+        manual: h?.s ? { sentiment: h.s, by: h.by, at: new Date(h.at).toISOString() } : null,
+        custom,
+        dxt360: { sentiment: (m.sentiment0 === undefined ? m.sentiment : m.sentiment0) || null, reason: info && !standard ? info.slice(0, 600) : null, model: standard ? 'standard' : info ? 'ai' : null, confidence: Number.isFinite(conf) && conf > 0 && conf <= 1 ? Math.round(conf * 100) : null, pending: raw.is_analyzing_sentiment_b === true },
+      };
     },
     // Use the sentiment of one version of the user's prompt; null goes back to the sentiment DXT360 sent.
     useSentiment(ver) {
@@ -563,7 +687,6 @@ export function openStore(file, { retentionDays = 30, now = () => Date.now() } =
       for (const k of keys) { const r = t.get(k); if (!r) continue; const b = sm.get(k, lang); out.set(k, { speech: Boolean(r.speech), language: r.language, length: videoLength(r.length, r.transcript), partial: Boolean(r.partial), error: r.error || null, at: r.at, summary: b ? JSON.parse(b.body) : null, summaryAt: b ? b.at : null }); }
       return out;
     },
-    clearTags() { db.exec('DELETE FROM tags; DELETE FROM image_tags;'); tagMem = new Map(); },
     // ---- saved AI summaries, keyed by everything that defines them (kind, period, campaigns, language, filters)
     getSummary(key) {
       const r = db.prepare('SELECT * FROM ai_summaries WHERE key = ?').get(key);

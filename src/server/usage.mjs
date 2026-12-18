@@ -1,12 +1,13 @@
-// AI usage tracker: every AI generation the user starts (summaries, agent answers, reports) is logged with its
+// AI usage tracker: every AI request (summaries, agent answers, reports, and the background reading of posts: AI Noise,
+// AI tagging, own tags, sentiment) is logged with its
 // tokens and the cost OpenRouter charged. Spend is counted down from a USD allowance; at zero, AI actions stop.
 import { HttpError } from './http.mjs';
 import { fmtCredits } from '../../public/credits.mjs';
 
-export const ACTION_LABELS = {
+const ACTION_LABELS = {
   summary: 'Home AI summary', influencers: 'Key Influencers read-out', chat: 'Agent answer',
   report: 'Report', 'report-edit': 'Report change', 'mydata-report': 'My Data summary report', dashboard: 'Dashboard builder', peak: 'Peak summary',
-  video: 'Video audio analysis', 'video-digest': 'Video news digest', translate: 'Post translation',
+  video: 'Video audio analysis', sentiment: 'Sentiment analysis', noise: 'AI Noise', tagging: 'AI tagging', tags: 'Own tags', accounts: 'Account profiles', 'lemon8-sentiment': 'Lemon8 sentiment', 'video-auto': 'Automatic video summaries', 'video-digest': 'Video news digest', translate: 'Post translation',
 };
 const CHARS_PER_TOKEN = 4;
 
@@ -51,6 +52,7 @@ export function createUsage({ store, ai, config, log }) {
 
   return {
     record, guard, summary, budget,
+    remaining: () => Math.max(0, budget() - spent()),
     setBudget(v) { store.kvSet('aiBudgetUsd', String(v)); },
     // Start counting again from zero; the log itself is kept.
     restart() { store.kvSet('aiUsageAfterId', String(store.lastUsageId())); store.kvSet('aiUsageSince', String(Date.now())); },

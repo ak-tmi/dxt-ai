@@ -2,7 +2,7 @@
 import crypto from 'node:crypto';
 import { createRouter, sendJson, readJson, readFile, HttpError, parseCookies, createRateLimiter } from './http.mjs';
 import { CHANNELS } from './normalize.mjs';
-import { overview, influencers, rangeStart, RANGES, zonedParts } from './analytics.mjs';
+import { overview, influencers, timeSpan, rangeStart, RANGES, zonedParts, zonedSlot } from './analytics.mjs';
 import { buildContext, SYSTEM_PROMPT } from './openrouter.mjs';
 import { REPORT_TEMPLATES } from './reports.mjs';
 import { cleanOutline, templatePages } from './deck/pages.mjs';
@@ -11,6 +11,7 @@ import { editText, standingRequest, standingWording } from './deck/edit.mjs';
 import { planReport } from './deck/plan.mjs';
 import { buildXlsx } from './xlsx.mjs';
 import { dmy } from '../../public/text.mjs';
+import { registerConnection } from './connection.mjs';
 import { createAvatarProxy } from './avatar.mjs';
 import { createUsage } from './usage.mjs';
 import { comparePeriods, periodBounds } from './compare.mjs';
@@ -18,10 +19,12 @@ import { registerPublicApi, ENDPOINTS, MAX_MESSAGES } from './publicapi.mjs';
 import { EVENTS as WEBHOOK_EVENTS, checkWebhookUrl } from './webhooks.mjs';
 import { createTranslator, TARGETS as TRANSLATE_TARGETS, MAX_CHARS as TRANSLATE_MAX_CHARS } from './translate.mjs';
 import { ENTITY_GROUPS, aggregateEntities, aggregateObjects } from './tagger.mjs';
+import { RowError, MAX_ROWS } from './uploads.mjs';
+import { readTable, SheetError } from './sheets.mjs';
 import { WIDGETS, SCOPES, UNAVAILABLE, validateSpec, computeWidget, builderContext, dashboardTemplates, detectEvents, bucketSummary, detectSentimentEvents, sentimentDrivers, pointItems, pointContext } from './dashboards.mjs';
 
 const LANG_NAMES = { EN: 'English', ID: 'Bahasa Indonesia', MY: 'Bahasa Melayu', TH: 'Thai' };
-const SORTS = ['newest', 'oldest', 'reach', 'engagement'];
+const SORTS = ['newest', 'oldest', 'reach', 'engagement', 'confidence_low', 'confidence_high'];
 const SENTIMENTS = ['positive', 'neutral', 'negative'];
 
 // ---- validators
@@ -46,8 +49,10 @@ const v = {
   },
 };
 
-export function createApi({ checks, decks, config, dxt, ai, store, cache, sync, log, hooks, gate, tagger, video, videoNews, lemon8, engage, accounts, sessions, shared }) {
+export function createApi({ models, checks, decks, config, dxt, ai, store, cache, sync, log, hooks, gate, tagger, video, videoNews, lemon8, engage, accounts, sessions, shared, uploads, connection }) {
   const r = createRouter();
+  const isAdmin = (req) => !sessions?.enabled || sessions.role(sessions.verify(parseCookies(req)[sessions.cookieName])) === 'admin';
+  registerConnection(r, { store, ...connection, isAdmin });
   // Campaigns come from DXT360. One removed in this app (to return its quota) is hidden everywhere and no longer
   // collected; DXT360 itself is not changed, and it can be restored.
   const rawCampaigns = () => cache.wrap('campaigns', () => dxt.campaigns(), 10 * 60_000);
@@ -140,29 +145,44 @@ export function createApi({ checks, decks, config, dxt, ai, store, cache, sync, 
   }
 
   // Apply the user's exclusions and deletions on top of the DXT360 data.
-  function visible(items) {
-    const ex = store.excludedKeys(), del = store.deletedIds();
-    return items.filter((m) => !del.has(m.id) && !ex.has(store.accountKey(m.channelId, m.author)));
+  const visible = (items) => store.visible(items);
+
+  // AI tag filter: "e:<entity name>" or "o:<object in the picture>", comma separated, up to 10; a post must carry
+  // every one. Names are matched without regard to case, in any entity group.
+  function aiFilter(raw) {
+    const want = String(raw || '').split(',').map((x) => x.trim()).filter((x) => /^[eo]:./.test(x)).slice(0, 10)
+      .map((x) => ({ kind: x[0], name: x.slice(2, 82).toLowerCase() }));
+    if (!want.length) return null;
+    const tags = store.tags();
+    return (m) => {
+      const t = tags.get(m.id);
+      if (!t) return false;
+      return want.every((w) => (w.kind === 'e' ? (t.e || []).some(([, n]) => String(n).toLowerCase() === w.name) : (t.o || []).some((o) => String(o).toLowerCase() === w.name)));
+    };
   }
 
   function filtered(q, items, startTs = 0) {
     const channel = v.channel(q.channel), sentiment = v.sentiment(q.sentiment);
     // Source chips: an allow-list of channel ids (empty = all).
     const chans = q.channels ? String(q.channels).split(',').map((x) => v.channel(x)).filter((x) => x !== null) : [];
-    const scope = ['authors', 'mentions'].includes(q.scope) ? q.scope : 'all';
+    const scope = ['authors', 'mentions', 'tags'].includes(q.scope) ? q.scope : 'all';
     // Keyword search runs over the full text in SQLite (the in-memory records only hold a preview).
     const ids = store.searchIds(startTs, v.text(q.q, 200, 'Search'), scope);
     const match = ids ? (m) => ids.has(m.id) : () => true;
     const sort = SORTS.includes(q.sort) ? q.sort : 'newest';
     const at = v.at(q.at), today = at && at.hour !== undefined ? zonedParts(Date.now(), config.tz).date : null;
-    const when = !at ? () => true : (m) => { if (!m.publishedAt) return false; const p = zonedParts(m.publishedAt, config.tz); return at.date ? p.date === at.date : p.date === today && p.hour === at.hour; };
+    const when = !at ? () => true : (m) => { if (!m.publishedAt) return false; const p = zonedSlot(m.publishedAt, config.tz); return at.date ? p.date === at.date : p.date === today && p.hour === at.hour; };
     const tag = checks && /^[a-z0-9]{6,16}$/.test(q.tag || '') ? q.tag : null;
-    const out = items.filter((m) => (channel === null || m.channelId === channel) && (!chans.length || chans.includes(m.channelId)) && (!sentiment || m.sentiment === sentiment) && (!tag || checks.hasTag(m.id, tag)) && when(m) && match(m));
+    const ai = aiFilter(q.ai);
+    const out = items.filter((m) => (channel === null || m.channelId === channel) && (!chans.length || chans.includes(m.channelId)) && (!sentiment || m.sentiment === sentiment) && (!tag || checks.hasTag(m.id, tag)) && (!ai || ai(m)) && when(m) && match(m));
     const cmp = {
       newest: (a, b) => (b.publishedAt || '').localeCompare(a.publishedAt || ''),
       oldest: (a, b) => (a.publishedAt || '').localeCompare(b.publishedAt || ''),
       reach: (a, b) => b.metrics.reach - a.metrics.reach,
       engagement: (a, b) => b.metrics.engagement - a.metrics.engagement,
+      // Sentiment confidence: posts without one go last either way; ties newest first.
+      confidence_low: (a, b) => (a.sentimentConfidence ?? 101) - (b.sentimentConfidence ?? 101) || (b.publishedAt || '').localeCompare(a.publishedAt || ''),
+      confidence_high: (a, b) => (b.sentimentConfidence ?? -1) - (a.sentimentConfidence ?? -1) || (b.publishedAt || '').localeCompare(a.publishedAt || ''),
     }[sort];
     return out.sort(cmp);
   }
@@ -194,8 +214,11 @@ export function createApi({ checks, decks, config, dxt, ai, store, cache, sync, 
   r.get('/api/session', async (req, res) => {
     const user = sessions?.enabled ? sessions.verify(parseCookies(req)[sessions.cookieName]) : null;
     sendJson(res, 200, { loginEnabled: Boolean(sessions?.enabled), authenticated: !sessions?.enabled || Boolean(user), user: user || null,
+      role: !sessions?.enabled || user ? (sessions?.role(user) ?? 'admin') : null,
+      // Signed in, but the DXT360 key is not the one the stored data came from: the page asks what to do.
+      held: Boolean(connection.held && (user || !sessions?.enabled)), ready: !sessions?.enabled || sessions.ready,
       accountName: store.kvGet('accountName') ?? config.accountName,
-      // Only while the built-in preview credentials are in use: the login page shows them so a reviewer can get in.
+      // Only with LOGIN_PREVIEW=1: the login page shows the default user so a reviewer can get in. Never the admin.
       preview: sessions?.enabled && config.loginPreview ? { username: config.loginUser, password: config.loginPassword } : null });
   });
   r.post('/api/login', async (req, res) => {
@@ -285,7 +308,7 @@ export function createApi({ checks, decks, config, dxt, ai, store, cache, sync, 
     const ov = overview(items, { tz: config.tz, range, campaigns: ds.campaigns });
     // Peaks and dips on the trend line, each with a short summary of what was in that hour or day.
     const b = ov.trend.buckets, unit = ov.trend.unit;
-    const keyOf = (m) => { const p = zonedParts(m.publishedAt, config.tz); return unit === 'hour' ? p.hour : p.date; };
+    const keyOf = (m) => { const p = zonedSlot(m.publishedAt, config.tz); return unit === 'hour' ? p.hour : p.date; };
     // Group mentions by hour/day once; every marked point then reads its own bucket.
     const byBucket = new Map();
     for (const m of items) if (m.publishedAt) { const k = keyOf(m); if (!byBucket.has(k)) byBucket.set(k, []); byBucket.get(k).push(m); }
@@ -333,8 +356,20 @@ export function createApi({ checks, decks, config, dxt, ai, store, cache, sync, 
     });
   });
 
-  // A followed post carries its follow, so lists can show a badge (the stored record itself is not changed).
-  const withFollow = (m) => { const f = engage?.followOf(m.id), g = checks?.tagsOf(m.id) || []; return f || g.length ? { ...m, ...(f ? { follow: f } : {}), ...(g.length ? { ownTags: g } : {}) } : m; };
+  // A post sent to the page carries its follow, its own tags and its AI tags, so lists can show them (the stored
+  // record itself is not changed). AI tags: named entities as [group, name] pairs and the objects in its picture.
+  const aiTagsOf = (id) => {
+    const t = tagger ? store.tags().get(id) : null;
+    if (!t) return null;
+    const seen = new Set(), entities = [];
+    for (const [g, n] of t.e || []) { const k = String(n).toLowerCase(); if (n && !seen.has(k)) { seen.add(k); entities.push([g, n]); } }
+    const objects = [...new Set(t.o || [])];
+    return entities.length || objects.length ? { entities: entities.slice(0, 30), objects: objects.slice(0, 20) } : null;
+  };
+  const withFollow = (m) => {
+    const f = engage?.followOf(m.id), g = checks?.tagsOf(m.id) || [], a = aiTagsOf(m.id);
+    return f || g.length || a ? { ...m, ...(f ? { follow: f } : {}), ...(g.length ? { ownTags: g } : {}), ...(a ? { aiTags: a } : {}) } : m;
+  };
 
   // ---- update engagement, retrieve comments, follow (My Data, one post or a selection). The page sends a
   // selection in small batches, so each answer comes back quickly and progress can be shown.
@@ -378,7 +413,6 @@ export function createApi({ checks, decks, config, dxt, ai, store, cache, sync, 
     const range = v.range(query.range);
     const ds = await dataset(v.ids(query.campaigns), range);
     const items = visible(ds.items);
-    const ts = items.filter((m) => m.publishedAt).map((m) => m.publishedAt).sort();
     // Three groups: personal accounts (people and creators), media accounts (news outlets and publishers) and
     // official accounts (brands, companies and organisations). Every author is in exactly one, so they add up.
     const typeOf = accounts ? (c, a, h) => accounts.typeOf(c, a, h) : null;
@@ -387,8 +421,8 @@ export function createApi({ checks, decks, config, dxt, ai, store, cache, sync, 
     if (typeOf) for (const m of items) { const k = `${m.channelId}:${m.author}`; let t = memo.get(k); if (t === undefined) { t = typeOf(m.channelId, m.author, m.handle).type; memo.set(k, t); } (t === 'person' ? personal : t === 'org' ? official : media).push(m); }
     const P = typeOf ? influencers(personal, { typeOf }) : null, M = typeOf ? influencers(media, { typeOf }) : null, O = typeOf ? influencers(official, { typeOf }) : null;
     if (accounts) accounts.request([...P.pool, ...M.pool, ...O.pool]);
-    sendJson(res, 200, { influencers: influencers(items), groups: typeOf ? { personal: { ...P, mentions: personal.length }, media: { ...M, mentions: media.length }, official: { ...O, mentions: official.length } } : null, sorting: accounts ? accounts.status() : null,
-      total: items.length, earliest: ts[0] || null, latest: ts[ts.length - 1] || null, campaigns: ds.campaigns, meta: meta(ds, items.length) });
+    sendJson(res, 200, { influencers: influencers(items, { lists: !typeOf }), groups: typeOf ? { personal: { ...P, mentions: personal.length }, media: { ...M, mentions: media.length }, official: { ...O, mentions: official.length } } : null, sorting: accounts ? accounts.status() : null,
+      total: items.length, ...timeSpan(items), campaigns: ds.campaigns, meta: meta(ds, items.length) });
   });
   // Move an account between the groups by hand (type: person, media or org; null = back to automatic).
   r.post('/api/account-type', async (req, res) => {
@@ -934,6 +968,58 @@ export function createApi({ checks, decks, config, dxt, ai, store, cache, sync, 
     const group = ENTITY_GROUPS[String(query.group || '').toUpperCase()] ? String(query.group).toUpperCase() : null;
     sendJson(res, 200, { range, groupNames: ENTITY_GROUPS, ...aggregateEntities(items, store.tags(), { group, limit: v.int(query.limit, 60, 1, 200), sort: query.sort === 'engagement' ? 'engagement' : 'messages' }), tagging: tagger?.status() || null, meta: meta(ds, items.length) });
   });
+  // ---- upload / inject content (Setup). Links pasted, or a CSV / .xlsx file sent as base64; at most 500 rows.
+  const needUploads = () => { if (!uploads) throw new HttpError(503, 'Uploads are not available'); };
+  const MAX_FILE = 5 * 1024 * 1024;
+  r.get('/api/uploads', async (req, res) => { needUploads(); sendJson(res, 200, { channels: uploads.channels(), maxRows: MAX_ROWS, maxFileMb: MAX_FILE / 1048576, uploads: uploads.list() }); });
+  r.get('/api/uploads/template.csv', async (req, res) => {
+    const csv = 'url,channel,title,text,author,date,sentiment\r\nhttps://www.youtube.com/watch?v=VIDEO_ID,,,,,,\r\nhttps://example-news.com/article,Online Media,,,,,\r\n,Printed Media,Headline as printed,The article text as printed,Newspaper name,2026-12-18 07:00,neutral\r\n';
+    res.writeHead(200, { 'Content-Type': 'text/csv; charset=utf-8', 'Content-Disposition': 'attachment; filename="upload-template.csv"', 'Cache-Control': 'no-store' });
+    res.end(`\uFEFF${csv}`);
+  });
+  r.get('/api/uploads/:id', async (req, res, { params }) => { needUploads(); const u = uploads.get(params.id); if (!u) throw new HttpError(404, 'Upload not found'); sendJson(res, 200, { upload: u }); });
+  r.post('/api/uploads', async (req, res) => {
+    needUploads();
+    const b = await readJson(req, Math.ceil(MAX_FILE * 1.4) + 64 * 1024);
+    const by = sessions?.enabled ? sessions.verify(parseCookies(req)[sessions.cookieName]) : null;
+    try {
+      let rows, name;
+      if (b.kind === 'file') {
+        const buf = Buffer.from(String(b.data || ''), 'base64');
+        if (!buf.length) throw new RowError('The file is empty');
+        if (buf.length > MAX_FILE) throw new RowError(`The file is larger than ${MAX_FILE / 1048576} MB`);
+        name = v.text(b.name, 120, 'File name') || 'File';
+        rows = uploads.rowsFromTable(readTable(name, buf));
+      } else if (b.kind === 'links') { rows = uploads.rowsFromLinks(String(b.text ?? '').slice(0, 400_000)); name = `${rows.length} ${rows.length === 1 ? 'link' : 'links'}`; }
+      else throw new RowError('Send links or a file');
+      const upload = await uploads.enqueue({ kind: b.kind, name, rows, campaignIds: Array.isArray(b.campaigns) ? b.campaigns : [b.campaign], web: b.web ?? 3, by });
+      sendJson(res, 201, { upload });
+    } catch (e) {
+      if (e instanceof RowError || e instanceof SheetError) throw new HttpError(400, e.message);
+      throw e;
+    }
+  });
+  r.post('/api/uploads/:id/cancel', async (req, res, { params }) => { needUploads(); const u = uploads.cancel(params.id); if (!u) throw new HttpError(404, 'Upload not found'); sendJson(res, 200, { upload: u }); });
+  r.delete('/api/uploads/:id', async (req, res, { params }) => {
+    needUploads();
+    try { const out = uploads.erase(params.id); if (!out) throw new HttpError(404, 'Upload not found'); sendJson(res, 200, out); }
+    catch (e) { if (e instanceof RowError) throw new HttpError(409, e.message); throw e; }
+  });
+
+  r.get('/api/ai-tags', async (req, res, { query }) => {
+    const range = v.range(query.range);
+    const ds = await dataset(v.ids(query.campaigns), range);
+    const items = visible(ds.items), tags = store.tags();
+    const s = String(v.text(query.q, 80, 'Search') || '').toLowerCase();
+    const has = (n) => !s || n.toLowerCase().includes(s);
+    const e = aggregateEntities(items, tags, { limit: 100000 }), o = aggregateObjects(items, tags, { limit: 100000 });
+    const rows = [...e.rows.filter((x) => has(x.name)).map((x) => ({ key: `e:${x.name}`, kind: 'entity', group: x.group, name: x.name, posts: x.messages })),
+      ...o.rows.filter((x) => has(x.label)).map((x) => ({ key: `o:${x.label}`, kind: 'object', name: x.label, posts: x.images }))]
+      .sort((a, b) => b.posts - a.posts || (a.name < b.name ? -1 : 1))
+      // The filter matches a name in any group, so a name found in two groups is offered once (its larger count).
+      .filter(function (r) { const k = r.key.toLowerCase(); if (this.has(k)) return false; this.add(k); return true; }, new Set());
+    sendJson(res, 200, { range, rows: rows.slice(0, v.int(query.limit, 24, 1, 100)), matches: rows.length, coverage: e.coverage, tagging: tagger?.status() || null });
+  });
   r.get('/api/objects', async (req, res, { query }) => {
     const range = v.range(query.range);
     const ds = await dataset(v.ids(query.campaigns), range);
@@ -941,20 +1027,28 @@ export function createApi({ checks, decks, config, dxt, ai, store, cache, sync, 
     tagger?.kick();
     sendJson(res, 200, { range, ...aggregateObjects(items, store.tags(), { limit: v.int(query.limit, 80, 1, 200) }), tagging: tagger?.status() || null, meta: meta(ds, items.length) });
   });
-  // ---- post checks: AI Noise, AI sentiment and own tags, each with prompts the user can write
+  // ---- post checks: AI Noise, Sentiment analysis and own tags, each with prompts the user can write
   const checkJob = (p) => { if (!checks?.jobs.includes(p)) throw new HttpError(404, 'No such check'); return p; };
   r.get('/api/checks/:job', async (req, res, { params }) => { const j = checkJob(params.job); checks.kick(); sendJson(res, 200, checks.status(j)); });
-  r.post('/api/checks/:job', async (req, res, { params }) => { const j = checkJob(params.job); checks.set(j, await readJson(req, 64 * 1024)); sendJson(res, 200, checks.status(j)); });
+  r.post('/api/checks/:job', async (req, res, { params }) => { const j = checkJob(params.job); await checks.set(j, await readJson(req, 64 * 1024)); sendJson(res, 200, checks.status(j)); });
+  // AI models by task (Setup → AI models): any signed-in user can change them; the AI allowance limits what they cost.
+  r.get('/api/ai/models', async (req, res) => sendJson(res, 200, { tasks: await models.tasks(), canChange: true }));
+  r.get('/api/ai/models/search', async (req, res, { query }) => sendJson(res, 200, { models: await models.search(String(query.q ?? '').slice(0, 80), String(query.task ?? '')) }));
+  r.post('/api/ai/models', async (req, res) => {
+    const b = await readJson(req, 4096);
+    await models.set(String(b.task || ''), b.model ?? null);
+    sendJson(res, 200, { tasks: await models.tasks(), canChange: true });
+  });
+  // What relabelling with a sentiment prompt would cost, before it starts.
+  r.post('/api/checks/sentiment/estimate', async (req, res) => { sendJson(res, 200, await checks.estimate(await readJson(req, 4096))); });
   r.post('/api/checks/:job/restore', async (req, res, { params }) => { if (checkJob(params.job) !== 'noise') throw new HttpError(404, 'Only noise can be restored'); const n = checks.restoreRule(String((await readJson(req)).rule || '')); sendJson(res, 200, { restored: n, ...checks.status('noise') }); });
   r.post('/api/ai/checks/:job/try', async (req, res, { params }) => { const j = checkJob(params.job), b = await readJson(req, 64 * 1024); sendJson(res, 200, { posts: await checks.trial(j, b.items) }); }, { ai: true });
   r.get('/api/tagging', async (req, res) => sendJson(res, 200, tagger ? tagger.status() : { enabled: false }));
   r.post('/api/tagging', async (req, res) => {
     const b = await readJson(req);
     if (!tagger) throw new HttpError(503, 'Tagging is not available');
-    const cap = b.capUsd === undefined ? undefined : Number(b.capUsd);
-    if (cap !== undefined && (!Number.isFinite(cap) || cap < 0 || cap > 10000)) throw new HttpError(400, 'Set a limit between 0 and 1,000,000 credits');
     if (b.window !== undefined && !['today', '7d', '30d'].includes(b.window)) throw new HttpError(400, 'Pick today, 7d or 30d');
-    tagger.set({ enabled: typeof b.enabled === 'boolean' ? b.enabled : undefined, capUsd: cap, window: b.window });
+    tagger.set({ enabled: typeof b.enabled === 'boolean' ? b.enabled : undefined, window: b.window });
     sendJson(res, 200, tagger.status());
   });
 
@@ -965,6 +1059,21 @@ export function createApi({ checks, decks, config, dxt, ai, store, cache, sync, 
     if (!m || !visible([m]).length) throw new HttpError(404, 'Post not found');
     return m;
   };
+  // ---- sentiment of one post: where it comes from (DXT360, the own prompt, or set by hand) and the reason given;
+  // changing it by hand (one post or a selection; null = automatic again).
+  const SENTS = ['positive', 'neutral', 'negative'];
+  r.get('/api/posts/:id/sentiment', async (req, res, { params }) => {
+    const m = mentionFor(params.id), x = store.sentimentInfo(m.id);
+    sendJson(res, 200, { ...x, customName: x.source === 'custom' || x.custom ? checks?.sentimentName?.() || null : null, manual: x.manual && { ...x.manual, by: author(x.manual.by) } });
+  });
+  r.post('/api/posts/sentiment', async (req, res) => {
+    const b = await readJson(req), ids = v.idList(b.ids, 1000);
+    if (b.sentiment !== null && !SENTS.includes(b.sentiment)) throw new HttpError(400, 'Sentiment must be positive, neutral, negative or null');
+    const found = visible(ids.map((id) => store.getMention(id)).filter(Boolean)).map((m) => m.id);
+    if (!found.length) throw new HttpError(404, 'Post not found');
+    store.setSentiment(found, b.sentiment, who(req));
+    sendJson(res, 200, { changed: found.length, mentions: found.map((id) => ({ id, sentiment: store.getMention(id).sentiment })) });
+  });
   r.get('/api/video/:id', async (req, res, { params, query }) => {
     if (!video) throw new HttpError(503, 'Video analysis is not available');
     sendJson(res, 200, video.get(mentionFor(params.id), v.lang(query.lang)));
@@ -1049,9 +1158,7 @@ export function createApi({ checks, decks, config, dxt, ai, store, cache, sync, 
   r.post('/api/video-news/auto', async (req, res) => {
     if (!videoNews) throw new HttpError(503, 'Video news is not available');
     const b = await readJson(req);
-    const cap = b.capUsd === undefined ? undefined : Number(b.capUsd);
-    if (cap !== undefined && (!Number.isFinite(cap) || cap < 0 || cap > 10000)) throw new HttpError(400, 'Set a limit between 0 and 1,000,000 credits');
-    videoNews.set({ enabled: typeof b.enabled === 'boolean' ? b.enabled : undefined, capUsd: cap, lang: b.lang === undefined ? undefined : v.lang(b.lang) });
+    videoNews.set({ enabled: typeof b.enabled === 'boolean' ? b.enabled : undefined, lang: b.lang === undefined ? undefined : v.lang(b.lang) });
     sendJson(res, 200, videoNews.status());
   });
   // One written digest of what the listed programmes said in the period, from the saved video summaries.
@@ -1108,6 +1215,13 @@ ${lines.join('\n')}
 
   // ---- loading of older mentions: cancel and resume (the banner on every data page)
   r.post('/api/sync/cancel', async (req, res) => { await readJson(req); const ok = sync.cancel(); sendJson(res, 200, { cancelled: ok, ...sync.status(0) }); });
+  // Sync now: the newest mentions from DXT360 right away (the header's sync button). Answers when the fetch is done.
+  r.post('/api/sync/now', async (req, res) => {
+    await readJson(req);
+    const r = await sync.force();
+    if (r.error) throw new HttpError(502, `DXT360 did not answer: ${r.error}`);
+    sendJson(res, 200, { ...r, ...sync.status(0) });
+  });
   r.post('/api/sync/resume', async (req, res) => { await readJson(req); sync.resume(); sendJson(res, 200, sync.status(0)); });
 
   // ---- webhooks (managed from Setup)
@@ -1162,7 +1276,7 @@ function describeFilters(f, campaigns, range) {
   const ch = f.channel && f.channel !== 'all' ? [CHANNELS[Number(f.channel)]] : String(f.channels || '').split(',').map((x) => CHANNELS[Number(x)]).filter(Boolean);
   if (ch.length) parts.push(ch.join(', '));
   if (['positive', 'neutral', 'negative'].includes(f.sentiment)) parts.push(`${f.sentiment} only`);
-  if (f.q) parts.push(`${f.scope === 'authors' ? 'authors matching' : 'search'} "${String(f.q).slice(0, 80)}"`);
+  if (f.q) parts.push(`${f.scope === 'authors' ? 'authors matching' : f.scope === 'tags' ? 'AI tags matching' : 'search'} "${String(f.q).slice(0, 80)}"`);
   return parts.filter(Boolean).join(' · ');
 }
 
@@ -1176,7 +1290,7 @@ function influencerContext(items) {
 }
 
 // Pull the JSON object out of the model's reply; fall back to plain text if it is not valid.
-export function parseSummary(text) {
+function parseSummary(text) {
   const str = (x, max) => (typeof x === 'string' ? x.trim().slice(0, max) : '');
   try {
     const j = JSON.parse(String(text).slice(String(text).indexOf('{'), String(text).lastIndexOf('}') + 1));

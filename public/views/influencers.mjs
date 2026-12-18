@@ -1,5 +1,5 @@
 // Key Influencers, ported from the canvas board (KeyInfluencers.dc.html), counted from the loaded mentions.
-import { html, useApp, useData, qs, api, fmtN, fmtCompact, useState, useEffect, CHANNELS, CHANNEL_COLOR, initials, pref, safeUrl, SENT_TONE, summaryText } from '../lib.mjs';
+import { html, useApp, useData, qs, api, fmtN, fmtCompact, useState, useEffect, CHANNELS, pref, safeUrl, SENT_TONE, summaryText } from '../lib.mjs';
 import { Loading, ErrorBox, Empty, DataNote, Avatar, CampTag, PostTime, LangTag } from '../components.mjs';
 import { FilterBar, DashTabs } from '../header.mjs';
 

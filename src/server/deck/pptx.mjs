@@ -3,7 +3,7 @@
 // `forSlides: true` writes the Google Slides edition, where charts are drawn from shapes.
 import { buildXlsx, zip, colName } from '../xlsx.mjs';
 import { flatten } from './shapes.mjs';
-import { int, pc } from './text.mjs';
+import { pc } from './text.mjs';
 import { TINTS } from './theme.mjs';
 import { plainFrame } from './look.mjs';
 
@@ -44,7 +44,7 @@ export function buildPptx({ slides, theme, assets, title, frame = plainFrame(ass
     const link = (type, target, ext) => { const hit = rel.find((x) => x[1] === type && x[2] === target); if (hit) return hit[0]; const rid = `rId${rel.length + 1}`; rel.push([rid, type, target, ext]); return rid; };
     const nv = (e, kind) => `<p:cNvPr id="${id++}" name="${esc(e.name || kind)}"${e.alt ? ` descr="${esc(e.alt)}"` : ''}>${e.href && safeHref(e.href) ? `<a:hlinkClick r:id="${link('hyperlink', safeHref(e.href), true)}"/>` : ''}</p:cNvPr>`;
     const run = (r, p) => { const href = r.href && safeHref(r.href); return `<a:r><a:rPr lang="en-US" sz="${Math.round((r.size || p.size) * 100)}" b="${r.bold || p.bold ? 1 : 0}" dirty="0">${fill(r.color || p.color)}${href ? `<a:hlinkClick r:id="${link('hyperlink', href, true)}"/>` : ''}</a:rPr><a:t>${esc(r.text)}</a:t></a:r>`; };
-    const body = (e, o = {}) => e.paras.map((p) => `<a:p><a:pPr algn="${{ left: 'l', right: 'r', center: 'ctr' }[e.align] || 'l'}">${T.look ? `<a:lnSpc><a:spcPts val="${Math.round(Math.max(p.size, ...(p.runs || []).map((r) => r.size || 0)) * 117)}"/></a:lnSpc>` : '<a:lnSpc><a:spcPct val="100000"/></a:lnSpc>'}<a:spcBef><a:spcPts val="0"/></a:spcBef><a:spcAft><a:spcPts val="${Math.round((p.after || 0) * 100)}"/></a:spcAft></a:pPr>${(p.runs || [{ text: p.text }]).filter((r) => r.text !== '' && r.text !== undefined).map((r) => run(r, p)).join('')}<a:endParaRPr lang="en-US" sz="${Math.round(p.size * 100)}"/></a:p>`).join('') || '<a:p/>';
+    const body = (e) => e.paras.map((p) => `<a:p><a:pPr algn="${{ left: 'l', right: 'r', center: 'ctr' }[e.align] || 'l'}">${T.look ? `<a:lnSpc><a:spcPts val="${Math.round(Math.max(p.size, ...(p.runs || []).map((r) => r.size || 0)) * 117)}"/></a:lnSpc>` : '<a:lnSpc><a:spcPct val="100000"/></a:lnSpc>'}<a:spcBef><a:spcPts val="0"/></a:spcBef><a:spcAft><a:spcPts val="${Math.round((p.after || 0) * 100)}"/></a:spcAft></a:pPr>${(p.runs || [{ text: p.text }]).filter((r) => r.text !== '' && r.text !== undefined).map((r) => run(r, p)).join('')}<a:endParaRPr lang="en-US" sz="${Math.round(p.size * 100)}"/></a:p>`).join('') || '<a:p/>';
     const bodyPr = (e) => `<a:bodyPr wrap="square" lIns="0" tIns="0" rIns="0" bIns="0" anchor="${{ top: 't', middle: 'ctr', bottom: 'b' }[e.valign] || 't'}"><a:noAutofit/></a:bodyPr><a:lstStyle/>`;
     // Artwork of a template: outlines, gradients, see-through fills and pictures in any outline.
     const paint = (f) => { if (!f) return '<a:noFill/>'; if (f.color) return `<a:solidFill>${rgb(f.color, f.a)}</a:solidFill>`;

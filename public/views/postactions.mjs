@@ -1,7 +1,7 @@
 // Actions on posts in My Data, for one post or a selection: Mark Noise, exclude accounts, update engagements,
 // retrieve comments and follow. The rows, the gallery, the detail panel and the selection bar all use these.
 import { html, fmtCredits, creditsNumber, toCredits, fromCredits, useApp, useData, api, fmtN, fmtCompact, safeUrl, useState, useEffect, useRef, useOutside, SENT_TONE } from '../lib.mjs';
-import { Avatar } from '../components.mjs';
+import { Avatar, Loading, LoadingCard } from '../components.mjs';
 
 export const SOCIAL = [1, 2, 6, 7, 11, 12];
 const n_ = (n, one, many = `${one}s`) => `${fmtN(n)} ${n === 1 ? one : many}`;
@@ -19,6 +19,7 @@ export const ICONS = {
   follow: svg(html`<path d="M6 9a6 6 0 0 1 12 0c0 6 2.5 7 2.5 7h-17S6 15 6 9M10 20a2.2 2.2 0 0 0 4 0"/>`),
   open: svg(html`<path d="M15 3h6v6M10 14 21 3M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/>`),
   ask: svg(html`<path d="M12 3l1.9 5.1L19 10l-5.1 1.9L12 17l-1.9-5.1L5 10l5.1-1.9z"/>`),
+  sentiment: svg(html`<circle cx="12" cy="12" r="9"/><path d="M8.5 14.5s1.3 1.8 3.5 1.8 3.5-1.8 3.5-1.8M9 9.5h.01M15 9.5h.01"/>`),
 };
 export const isSocial = (m) => SOCIAL.includes(m.channelId);
 // News, blogs, forums, print, radio and TV have publishers; social channels have accounts.
@@ -227,7 +228,7 @@ export function PostActivity({ m, rev, actions }) {
   const [all, setAll] = useState(false);
   useEffect(() => setAll(false), [m.id]);
   const d = a.data;
-  if (!d) return a.error ? html`<p class="small" style="margin: 0; color: var(--neg-text)">${a.error.message}</p>` : null;
+  if (!d) return a.error ? html`<p class="small" style="margin: 0; color: var(--neg-text)">${a.error.message}</p>` : html`<${Loading} label="Loading activity" />`;
   const c = d.comments, f = d.follow, time = (v) => shortTime(v, tz);
   const first = d.stats[0]?.metrics, rows = d.stats.slice(-6), shown = all ? c.items : c.items.slice(0, 8);
   const delta = (k) => { const x = (d.stats.at(-1)?.metrics[k] || 0) - (first?.[k] || 0); return x ? `${x > 0 ? '+' : '−'}${fmtN(Math.abs(x))}` : '0'; };
@@ -265,7 +266,7 @@ export function LookupSettings() {
   const s = useData('/api/posts/status');
   const [cap, setCap] = useState(null);
   const d = s.data;
-  if (!d) return null;
+  if (!d) return html`<${LoadingCard} />`;
   const set = async (body, msg) => { try { await post('/api/posts/budget', body); notify({ msg }); setCap(null); s.reload(); } catch (e) { notify({ msg: e.message }); } };
   const stop = async (f) => { try { await post('/api/posts/unfollow', { ids: [f.id] }); notify({ msg: 'Stopped following the post.' }); s.reload(); } catch (e) { notify({ msg: e.message }); } };
   const used = d.capUsd ? Math.min(1, d.spentUsd / d.capUsd) : 1, active = d.follows.filter((f) => f.status === 'active'), ended = d.follows.length - active.length;

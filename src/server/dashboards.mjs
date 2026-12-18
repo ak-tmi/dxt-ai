@@ -1,7 +1,7 @@
 // Custom dashboards: a fixed catalog of widgets the data can really fill, a validator for dashboard specs
 // (the AI's output is never trusted as-is), and the computations behind each widget.
 import { CHANNELS, CHANNEL_ORDER } from './normalize.mjs';
-import { zonedParts, matchQuery, RANGES } from './analytics.mjs';
+import { zonedSlot, matchQuery, RANGES } from './analytics.mjs';
 
 const SOCIAL = [1, 2, 6, 7, 11];
 const MAINSTREAM = [3, 4, 5, 8, 9, 10];
@@ -171,15 +171,15 @@ const camp = (c) => ({ id: c.id, name: c.name, role: c.role || null });
 
 function timeKeys(list, range, tz) {
   const hourly = range === 'today';
-  const keyOf = (m) => { const p = zonedParts(m.publishedAt, tz); return hourly ? p.hour : p.date; };
+  const keyOf = (m) => { const p = zonedSlot(m.publishedAt, tz); return hourly ? p.hour : p.date; };
   let keys;
   if (hourly) {
     const hours = list.filter((m) => m.publishedAt).map((m) => keyOf(m));
-    const last = hours.length ? Math.max(...hours) : zonedParts(new Date().toISOString(), tz).hour;
+    const last = hours.length ? Math.max(...hours) : zonedSlot(new Date().toISOString(), tz).hour;
     keys = Array.from({ length: last + 1 }, (_, h) => h);
   } else {
     const days = RANGES[range] + 1;
-    const today = zonedParts(new Date().toISOString(), tz).date;
+    const today = zonedSlot(new Date().toISOString(), tz).date;
     keys = Array.from({ length: days }, (_, i) => new Date(Date.parse(`${today}T00:00:00Z`) - (days - 1 - i) * 864e5).toISOString().slice(0, 10));
   }
   return { unit: hourly ? 'hour' : 'day', keys, keyOf };
@@ -238,7 +238,7 @@ export function computeWidget(w, items, { campaigns, range, tz, search }) {
     }
     case 'peak_hours': {
       const hours = Array(24).fill(0); let timed = 0;
-      for (const m of list) if (m.publishedAt) { hours[zonedParts(m.publishedAt, tz).hour]++; timed++; }
+      for (const m of list) if (m.publishedAt) { hours[zonedSlot(m.publishedAt, tz).hour]++; timed++; }
       return { ...base, data: { hours, timed } };
     }
     case 'top_sources': {
@@ -278,7 +278,7 @@ export function detectEvents(series, keys, unit, tz) {
   const mean = v.reduce((a, b) => a + b, 0) / n;
   const sd = Math.sqrt(v.reduce((a, b) => a + (b - mean) ** 2, 0) / n);
   if (!sd) return [];
-  const now = zonedParts(new Date().toISOString(), tz);
+  const now = zonedSlot(new Date().toISOString(), tz);
   const filling = new Set(unit === 'hour' ? [now.hour, now.hour - 1] : [now.date]);
   const out = [];
   for (let i = 0; i < n; i++) {
@@ -348,14 +348,18 @@ const STOP = new Set(('yang dan di ke dari untuk dengan ini itu pada dalam akan 
 // Words via Intl.Segmenter, which splits Thai (no spaces) as well as Latin scripts; filler words are dropped.
 const SEG = new Intl.Segmenter(undefined, { granularity: 'word' });
 const STOP_MORE = new Set('januari februari maret april mei juni juli agustus september oktober november desember january february march may june july august october december senin selasa rabu kamis jumat sabtu minggu monday tuesday wednesday thursday friday saturday sunday menjadi mulai adalah merupakan dapat telah sebuah salah satu dua tiga kali lalu kini usai hingga sementara selain bahkan yakni yaitu sehingga melalui terhadap tentang sangat banyak beberapa semua setiap lain hanya pun nya kata said says will also more than from have has been were was are his her their they this that with for and the của và các những được cho với trong này là có không một người đã khi từ theo về như để cũng thì đến sẽ năm ngày ที่ และ ใน ของ การ เป็น ได้ มี ให้ จะ ไม่ กับ นี้ แล้ว ว่า ก็ โดย จาก ซึ่ง หรือ อยู่ คน ไป มา ความ ยัง เพื่อ ทาง เขา dari untuk yang dengan ini akan kepada lagi'.split(' '));
-export const tokens = (m) => {
-  const out = new Set();
+// Splitting is slow and the same posts are read on every visit, so the last few thousand results are kept. Keyed by the record itself: a post that changes is a new record.
+const SPLIT_MAX = 10_000, split = new Map();
+export function tokens(m) {
+  let out = split.get(m); if (out) return out;
+  out = new Set();
   for (const sg of SEG.segment(`${m.title || ''} ${m.text || ''}`.toLowerCase().replace(/https?:\/\/\S+/g, ' '))) {
     const w = sg.segment;
     if (sg.isWordLike && [...w].length >= 3 && !/^\d+$/.test(w) && !STOP.has(w) && !STOP_MORE.has(w)) out.add(w);
   }
-  return out;
-};
+  if (split.size >= SPLIT_MAX) split.delete(split.keys().next().value);
+  split.set(m, out); return out;
+}
 
 // What drove a high or low: the mentions of that sentiment in the bucket, where they came from, the top posts,
 // and the words that were far more common in them than in the whole period ("lift", seen in 3+ posts).
@@ -371,7 +375,7 @@ export function sentimentDrivers(bucketItems, allItems, kind, campaigns) {
   // 4,000 posts (enough to judge which words stand out; tokenising every post of a 30-day period took seconds).
   const pool = allItems.filter((m) => m.sentiment === kind);
   const step = Math.max(1, Math.ceil(pool.length / 4000));
-  const base = step === 1 ? pool : pool.filter((_, i) => i % step === 0);
+  const base = step === 1 ? pool : pool.filter((_, i) => (pool.length - 1 - i) % step === 0); // counted from the oldest, so a new post does not change the sample
   // Syndicated copies (same opening text) count once.
   const unique = (list) => { const seen = new Set(); return list.filter((m) => { const k = `${m.title || ''} ${m.text || ''}`.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, '').slice(0, 80); if (seen.has(k)) return false; seen.add(k); return true; }); };
   const uf = unique(focus), ub = unique(base);
@@ -393,7 +397,7 @@ export function sentimentDrivers(bucketItems, allItems, kind, campaigns) {
 export function pointItems({ items, campaigns, range, tz, key, kind, params, series }) {
   const { list } = scoped(items, params || { scope: 'all' }, campaigns);
   const hourly = range === 'today';
-  let out = list.filter((m) => { if (!m.publishedAt) return false; const p = zonedParts(m.publishedAt, tz); return String(hourly ? p.hour : p.date) === String(key); });
+  let out = list.filter((m) => { if (!m.publishedAt) return false; const p = zonedSlot(m.publishedAt, tz); return String(hourly ? p.hour : p.date) === String(key); });
   if (series && series !== 'all') {
     if (/^c\d+$/.test(series)) { const id = Number(series.slice(1)); out = out.filter((m) => m.campaignIds.includes(id)); }
     else if (/^ch\d+$/.test(series)) { const id = Number(series.slice(2)); out = out.filter((m) => m.channelId === id); }

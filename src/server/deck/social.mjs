@@ -1,6 +1,6 @@
 // Social Media: what each channel gave, which posts and people drove it, when people respond, and what to post next.
-import { createKit, num, up, dayNamer, shortName, CW, M } from './kit.mjs';
-import { int, pc, signed, signedPc, perPost, compact, fitSize, clampLines } from './text.mjs';
+import { createKit, num, up, dayNamer, shortName, M } from './kit.mjs';
+import { int, pc, signed, perPost } from './text.mjs';
 import { SOCIAL, stats, change, pct, shortDate } from './facts.mjs';
 import { zonedParts } from '../analytics.mjs';
 import { wordsFrom } from './words.mjs';

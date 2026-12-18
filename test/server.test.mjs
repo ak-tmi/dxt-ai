@@ -589,12 +589,19 @@ test('quota: deleting posts and removing a campaign return quota; a full quota p
   assert.equal((await post('/api/campaigns/999/remove', {})).status, 404);
 });
 
-test('AI tagging: entities in nine groups and image objects, counted against posts, within a spend cap', async () => {
+// Sets the AI credits allowance so that what is left is `left` (USD); returns a function that puts it back.
+async function creditsLeft(left) {
+  const was = app.store.kvGet('aiBudgetUsd'), u = (await get('/api/usage')).j;
+  app.store.kvSet('aiBudgetUsd', String(Math.max(1e-9, u.spentUsd + left)));
+  return () => app.store.kvSet('aiBudgetUsd', was ?? '');
+}
+
+test('AI tagging: entities in nine groups and image objects, counted against posts, charged to the AI credits', async () => {
   assert.equal((await get('/api/tagging')).j.enabled, false, 'off in this test server until switched on');
   assert.equal((await get('/api/entities?range=7d')).j.coverage.tagged, 0);
-  assert.equal((await post('/api/tagging', { capUsd: -1 })).status, 400);
   assert.equal((await post('/api/tagging', { enabled: true }, { Origin: 'http://evil.example' })).status, 403);
-  const on = await (await post('/api/tagging', { enabled: true, capUsd: 5, window: '7d' })).json();
+  const usage0 = (await get('/api/usage')).j.spentUsd;
+  const on = await (await post('/api/tagging', { enabled: true, window: '7d' })).json();
   assert.equal(on.enabled, true); assert.equal(on.window, '7d');
   for (let i = 0; i < 200 && (await get('/api/tagging')).j.running; i++) await app.tagger.done();
   const st = (await get('/api/tagging')).j;
@@ -621,12 +628,14 @@ test('AI tagging: entities in nine groups and image objects, counted against pos
   const distinct = new Set(news.map((m) => m.image).filter(Boolean)).size;
   assert.equal(st.calls, Math.ceil(total / 8) + distinct - 1, 'one paid request per 8 posts, plus one per distinct picture (the rejected one is not charged)');
   assert.ok(Math.abs(st.spentUsd - (0.0002 * total + 0.0001 * (distinct - 1))) < 1e-6, `spend ${st.spentUsd}`);
-  // Tagging spend is kept out of the user-facing AI allowance.
-  assert.ok(!(await get('/api/usage')).j.byAction.some((x) => /tag/i.test(x.action)));
-  // At the cap nothing more is spent.
-  const capped = await (await post('/api/tagging', { capUsd: 0 })).json();
-  assert.equal(capped.capReached, true);
-  await post('/api/tagging', { enabled: false, capUsd: 1, window: 'today' });
+  // Tagging is charged to the AI credits, under its own line in the usage log.
+  const u = (await get('/api/usage')).j;
+  assert.ok(Math.abs(u.spentUsd - usage0 - st.spentUsd) < 1e-6, 'every tagging request is charged to the AI credits');
+  assert.ok(u.byAction.some((x) => x.action === 'tagging'));
+  // With no AI credits left nothing more is read.
+  const restore = await creditsLeft(0);
+  assert.equal((await get('/api/tagging')).j.capReached, true); restore();
+  await post('/api/tagging', { enabled: false, window: 'today' });
 });
 
 test('video: what is said is transcribed and summarised on demand, saved, validated and charged once', async () => {
@@ -709,11 +718,10 @@ test('video news: programmes, automatic summaries within a spend cap, and a save
   assert.equal(tally(v.counts), v.counts.videos);
   assert.equal(v.counts.summarised, 1, 'the video analysed on demand is already summarised');
   assert.equal(v.byProgramme.reduce((a, p) => a + p.videos, 0), v.counts.videos);
-  // Automatic summaries: today's videos only, charged to their own total, not to the AI allowance.
+  // Automatic summaries: today's videos only, charged to the AI credits.
   const usage0 = (await get('/api/usage')).j;
   assert.equal(v.auto.enabled, false);
-  assert.equal((await post('/api/video-news/auto', { capUsd: -5 })).status, 400);
-  await post('/api/video-news/auto', { enabled: true, capUsd: 5, lang: 'EN' });
+  await post('/api/video-news/auto', { enabled: true, lang: 'EN' });
   for (let i = 0; i < 100 && (await get('/api/video-news/programmes')).j.auto.running; i++) await app.videoNews.done();
   const st = (await get('/api/video-news/programmes')).j.auto;
   assert.equal(st.error, null); assert.equal(st.today.pending, 0);
@@ -721,20 +729,21 @@ test('video news: programmes, automatic summaries within a spend cap, and a save
   assert.equal(today.counts.waiting, 0); assert.equal(tally(today.counts), today.counts.videos);
   assert.equal(today.counts.unreadable, today.videos.filter((x) => x.key.startsWith('yt:privvid')).length, 'videos that cannot be opened are remembered, not retried');
   assert.ok(today.videos.filter((x) => x.state === 'done').every((x) => x.summary.mentions.every((m) => m.campaignId === 101)));
-  assert.equal((await get('/api/usage')).j.spentUsd, usage0.spentUsd, 'automatic summaries do not touch the AI allowance');
   const fresh = today.videos.filter((x) => x.state === 'done' && x.key !== `yt:${yt.find((m) => m.media.video.id.startsWith('mockvid')).media.video.id}`).length;
   assert.ok(Math.abs(st.spentUsd - 0.0032 * fresh) < 1e-6, `spend ${st.spentUsd} for ${fresh} videos: a transcript and a summary each, and nothing for unreadable ones`);
   assert.equal(st.calls, 2 * fresh);
-  assert.equal((await (await post('/api/video-news/auto', { capUsd: 0 })).json()).capReached, true);
-  await post('/api/video-news/auto', { enabled: false, capUsd: 1 });
+  assert.ok(Math.abs((await get('/api/usage')).j.spentUsd - usage0.spentUsd - st.spentUsd) < 1e-6, 'automatic summaries are charged to the AI credits');
+  const restore = await creditsLeft(0);
+  assert.equal((await get('/api/video-news/programmes')).j.auto.capReached, true); restore();
+  await post('/api/video-news/auto', { enabled: false });
   // Briefing: asking whether one is saved generates nothing; writing it is charged once and then reused.
-  v = (await get('/api/video-news?range=7d')).j;
+  v = (await get('/api/video-news?range=7d')).j; const gen0 = (await get('/api/usage')).j.generations;
   assert.equal((await (await post('/api/ai/video-news/digest', { range: '7d', peek: true })).json()).text, null);
-  assert.equal((await get('/api/usage')).j.generations, usage0.generations);
+  assert.equal((await get('/api/usage')).j.generations, gen0);
   const dg = await (await post('/api/ai/video-news/digest', { range: '7d', lang: 'EN' })).json();
   assert.match(dg.text, /Sample Channel/); assert.equal(dg.videos, v.counts.summarised); assert.equal(dg.saved, false);
   assert.equal((await (await post('/api/ai/video-news/digest', { range: '7d', lang: 'EN' })).json()).saved, true);
-  assert.equal((await get('/api/usage')).j.generations, usage0.generations + 1);
+  assert.equal((await get('/api/usage')).j.generations, gen0 + 1);
   // A summary written again makes the saved briefing stale: the next one is written from the new summaries.
   const one = v.videos.find((x) => x.state === 'done');
   assert.equal((await (await post(`/api/ai/video/${one.id}`, { lang: 'EN', refresh: 'summary' })).json()).saved, false);
@@ -755,6 +764,31 @@ test('Lemon8 source: off by default, settings are validated', async () => {
   assert.deepEqual(set.campaigns.find((c) => c.id === 101).keywords, ['Sample Brand', 'sample brand x']);
   assert.deepEqual(set.campaigns.find((c) => c.id === 103).keywords, [], 'an empty list switches a campaign off for Lemon8');
   await post('/api/lemon8', { regions: ['th'], keywords: { 101: null, 103: null } });
+});
+
+test('sentiment: the reason is shown, a change by hand wins everywhere and can be undone', async () => {
+  const list = (await get('/api/mentions?range=7d&limit=50')).j.mentions;
+  const m = list.find((x) => x.sentiment === 'positive') || list[0];
+  const before = await (await get('/api/overview?range=7d')).j;
+  const info = (await get(`/api/posts/${m.id}/sentiment`)).j;
+  assert.equal(info.source, 'dxt360'); assert.equal(info.shown, m.sentiment); assert.equal(info.dxt360.sentiment, m.sentiment); assert.equal(info.manual, null);
+  const to = m.sentiment === 'negative' ? 'positive' : 'negative';
+  assert.equal((await post('/api/posts/sentiment', { ids: [m.id], sentiment: 'angry' })).status, 400);
+  assert.equal((await post('/api/posts/sentiment', { ids: [m.id], sentiment: to }, { Origin: 'http://evil.example' })).status, 403);
+  assert.equal((await post('/api/posts/sentiment', { ids: ['no-such-post'], sentiment: to })).status, 404);
+  const r = await (await post('/api/posts/sentiment', { ids: [m.id], sentiment: to })).json();
+  assert.deepEqual(r.mentions, [{ id: m.id, sentiment: to }]);
+  const after = (await get(`/api/posts/${m.id}/sentiment`)).j;
+  assert.equal(after.source, 'manual'); assert.equal(after.shown, to); assert.equal(after.dxt360.sentiment, m.sentiment, 'what DXT360 said is kept');
+  const row = (await get('/api/mentions?range=7d&limit=50')).j.mentions.find((x) => x.id === m.id);
+  assert.equal(row.sentiment, to, 'the list shows it'); assert.equal(row.verified, true, 'marked human verified');
+  const ov = (await get('/api/overview?range=7d')).j, s = (o) => JSON.stringify(o.kpis?.sentiment ?? o.sentiment ?? null);
+  if (m.sentiment !== to && s(before) !== 'null') assert.notEqual(s(ov), s(before), 'dashboard counts follow the change');
+  await post('/api/posts/sentiment', { ids: [m.id], sentiment: null });
+  const back = (await get(`/api/posts/${m.id}/sentiment`)).j;
+  assert.equal(back.source, 'dxt360'); assert.equal(back.shown, m.sentiment);
+  assert.equal((await get('/api/mentions?range=7d&limit=50')).j.mentions.find((x) => x.id === m.id).verified, undefined, 'no longer verified');
+  assert.equal(s((await get('/api/overview?range=7d')).j), s(before), 'and back again');
 });
 
 test('loading older mentions: cancel and resume are same-origin writes and report the sync state', async () => {
@@ -836,7 +870,7 @@ test('Key Influencers: personal, media and official accounts add up to the whole
   assert.equal(d2.groups.media.pool.find((a) => a.author === 'sample_user01').typeSource, 'user');
   // With tagging on, AI sorts the social accounts shown; its answer is charged to the tagging spend only.
   const usage0 = (await get('/api/usage')).j.spentUsd, tag0 = (await get('/api/tagging')).j.spentUsd;
-  await post('/api/tagging', { enabled: true, capUsd: 5, window: 'today' });
+  await post('/api/tagging', { enabled: true, window: 'today' });
   for (let i = 0; i < 200 && (await get('/api/tagging')).j.running; i++) await app.tagger.done();
   await get('/api/influencers?range=7d');
   await app.accounts.done();
@@ -854,10 +888,11 @@ test('Key Influencers: personal, media and official accounts add up to the whole
   assert.equal(d4.groups.official.pool.find((a) => a.author === pick.author && a.channelId === pick.channelId).typeSource, 'user'); adds(d4);
   assert.equal(d4.groups.official.mentions, d3.groups.official.mentions + pick.mentions);
   await post('/api/account-type', { channelId: pick.channelId, author: pick.author, type: null });
-  assert.equal((await get('/api/usage')).j.spentUsd, usage0, 'not charged to the AI allowance'); assert.ok((await get('/api/tagging')).j.spentUsd > tag0);
+  const tagged = (await get('/api/tagging')).j.spentUsd - tag0; assert.ok(tagged > 0);
+  assert.ok(Math.abs((await get('/api/usage')).j.spentUsd - usage0 - tagged) < 1e-6, 'sorting accounts is charged to the AI credits');
   // Back to automatic.
   assert.equal((await (await post('/api/account-type', { channelId: 1, author: 'sample_user01', type: null })).json()).source, 'rule');
-  await post('/api/tagging', { enabled: false, capUsd: 1, window: 'today' });
+  await post('/api/tagging', { enabled: false, window: 'today' });
 });
 
 test('Key Influencers: each account carries its most important post (most engaged, newest on a tie)', async () => {
@@ -880,14 +915,12 @@ test('Key Influencers: each account carries its most important post (most engage
   assert.equal((await get(`/api/mentions/${one.topPost.id}`)).j.mention.author, one.author);
 });
 
-test('word cloud libraries: served from the allow-list only, and the page can import them', async () => {
-  const d3 = await get('/vendor/d3.min.js');
-  assert.equal(d3.r.status, 200); assert.match(d3.r.headers.get('content-type'), /javascript/); assert.match(d3.t, /d3js\.org v7\./);
+test('word cloud layout: served from the allow-list only, and the page can import it', async () => {
   const cloud = await get('/vendor/d3-cloud.mjs');
   assert.equal(cloud.r.status, 200); assert.match(cloud.r.headers.get('content-type'), /javascript/); assert.match(cloud.t, /CloudLayout as default/);
   assert.ok(!/\beval\(|new Function\(/.test(cloud.t), 'the layout needs nothing the content policy forbids');
   // Nothing else under node_modules is reachable.
-  for (const p of ['/vendor/d3/package.json', '/vendor/d3-array.mjs', '/node_modules/d3/dist/d3.min.js', '/vendor/../package.json']) assert.equal((await get(p)).r.status, 404, p);
+  for (const p of ['/vendor/d3-cloud/package.json', '/vendor/d3.min.js', '/node_modules/d3-cloud/build/d3-cloud.js', '/vendor/../package.json']) assert.equal((await get(p)).r.status, 404, p);
   // The import map names the layout module, and the policy allows that inline map by its hash and scripts from this origin only.
   const page = await get('/');
   assert.match(page.t, /"d3-cloud":"\/vendor\/d3-cloud\.mjs"/);
@@ -909,20 +942,20 @@ test('account name: a setting shown in the header; the data service gives only a
   assert.equal((await get('/api/status')).j.account.name, '');
 });
 
-test('sign-in: the app\'s API needs a session; preview credentials are shown only while they are the defaults', async () => {
+test('sign-in: the app\'s API needs a session; the default user is shown only with LOGIN_PREVIEW', async () => {
   // The shared test server runs with sign-in off: everything is open and the session says so.
-  assert.deepEqual((await get('/api/session')).j, { loginEnabled: false, authenticated: true, user: null, accountName: '', preview: null });
+  assert.deepEqual((await get('/api/session')).j, { loginEnabled: false, authenticated: true, user: null, role: 'admin', held: false, ready: true, accountName: '', preview: null });
   const { createServer } = await import('../src/server/index.mjs');
   const mk = async (p, extra) => { const a = await createServer({ env: { PORT: String(p), SYNC_PAGE_DELAY_MS: '0', TAG_ENABLED: '0', DXT360_BASE_URL: `http://127.0.0.1:${port + 1}`, OPENROUTER_BASE_URL: `http://127.0.0.1:${port + 1}/openrouter`, ...extra },
     secrets: { values: SECRET, sources: { DXT360_USERNAME: 'env', DXT360_PASSWORD: 'env', DXT360_API_KEY: 'env', OPENROUTER_API_KEY: 'env' } }, storeFile: ':memory:' });
     await new Promise((r) => a.server.listen(p, '127.0.0.1', r)); return a; };
-  const a = await mk(port + 2, {}), b2 = `http://127.0.0.1:${port + 2}`;
+  const a = await mk(port + 2, { LOGIN_USER: 'demo', LOGIN_PASSWORD: 'user-pass-for-tests', LOGIN_PREVIEW: '1', ADMIN_USER: 'boss', ADMIN_PASSWORD: 'admin-pass-for-tests' }), b2 = `http://127.0.0.1:${port + 2}`;
   const call = (p, init = {}) => fetch(b2 + p, init);
   const login = (body, headers = {}) => call('/api/login', { method: 'POST', headers: { 'Content-Type': 'application/json', Origin: b2, ...headers }, body: JSON.stringify(body) });
   try {
     // Signed out: pages and scripts load, the app's data does not, and the session shows the preview credentials.
     const s0 = await (await call('/api/session')).json();
-    assert.equal(s0.loginEnabled, true); assert.equal(s0.authenticated, false);
+    assert.equal(s0.loginEnabled, true); assert.equal(s0.authenticated, false); assert.equal(s0.role, null); assert.ok(!JSON.stringify(s0).includes('admin-pass') && !JSON.stringify(s0).includes('boss'), 'the admin is never shown');
     assert.deepEqual(s0.preview, { username: a.config.loginUser, password: a.config.loginPassword });
     for (const p of ['/', '/my-data', '/app.mjs', '/views/login.mjs', '/vendor/preact.mjs']) assert.equal((await call(p)).status, 200, p);
     for (const p of ['/api/status', '/api/overview?range=today', '/api/mentions?range=today', '/api/campaigns', '/api/usage', '/api/keys', '/api/quota', '/api/export.csv?range=today', '/api/avatar?u=x']) assert.equal((await call(p)).status, 401, p);
@@ -953,7 +986,14 @@ test('sign-in: the app\'s API needs a session; preview credentials are shown onl
     let limited = 0; for (let i = 0; i < 12; i++) if ((await login({ username: 'x', password: 'y' })).status === 429) limited++;
     assert.ok(limited >= 1, 'sign-in tries are rate limited');
   } finally { await a.close(); }
-  // With your own credentials set, the page no longer shows any, and the preview ones stop working.
+  // With no password set anywhere there is no way in: no built-in credentials.
+  const n = await mk(port + 5, {}), bn = `http://127.0.0.1:${port + 5}`;
+  try {
+    const s = await (await fetch(`${bn}/api/session`)).json();
+    assert.deepEqual([s.ready, s.authenticated, s.preview], [false, false, null]);
+    for (const password of ['demopreview', '', 'undefined']) assert.equal((await fetch(`${bn}/api/login`, { method: 'POST', headers: { 'Content-Type': 'application/json', Origin: bn }, body: JSON.stringify({ username: 'demo', password }) })).status, 401);
+  } finally { await n.close(); }
+  // Without LOGIN_PREVIEW the page shows no credentials.
   const c = await mk(port + 3, { LOGIN_USER: 'reviewer', LOGIN_PASSWORD: 'a-long-test-passphrase' }), b3 = `http://127.0.0.1:${port + 3}`;
   try {
     assert.equal((await (await fetch(`${b3}/api/session`)).json()).preview, null);
@@ -1064,16 +1104,64 @@ test('secrets never appear in any response or log line', async () => {
 
 // After the AI tagging test, which counts the running total from zero (own tags are charged to it too), and before
 // the rate limit test, which uses up the AI requests.
+test('sentiment: Brand perspective reads from the own brand side, new posts only or all, on the model picked for it', async () => {
+  const save = async (b) => { const r = await post('/api/checks/sentiment', b); return { status: r.status, j: await r.json() }; };
+  const st = (await get('/api/checks/sentiment')).j;
+  const brand = st.items.find((x) => x.id === 'brand');
+  assert.ok(brand && brand.standard && /\{brand\}/.test(brand.prompt), 'a standard option with the brand left to fill in');
+  // models: listed per task, searched in the model list, checked before they are used
+  const m = (await get('/api/ai/models')).j;
+  assert.ok(m.canChange && m.tasks.some((t) => t.key === 'sentimentModel') && m.tasks.every((t) => t.model));
+  const found = (await get('/api/ai/models/search?q=haiku&task=sentimentModel')).j.models;
+  assert.deepEqual(found.map((x) => x.id), ['anthropic/claude-haiku-5.5']);
+  assert.equal((await get('/api/ai/models/search?task=speechModel')).j.models[0].id, 'google/gemini-3.5-flash-lite', 'models that take audio first for speech');
+  assert.equal((await post('/api/ai/models', { task: 'sentimentModel', model: 'made/up' })).status, 400);
+  assert.equal((await post('/api/ai/models', { task: 'speechModel', model: 'anthropic/claude-haiku-5.5' })).status, 400, 'speech needs audio');
+  assert.equal((await post('/api/ai/models', { task: 'nothing', model: 'anthropic/claude-haiku-5.5' })).status, 400);
+  assert.equal((await post('/api/ai/models', { task: 'sentimentModel', model: 'anthropic/claude-haiku-5.5' })).status, 200);
+  assert.equal((await get('/api/checks/sentiment')).j.model, 'anthropic/claude-haiku-5.5');
+  // chosen for new posts: only a post stored afterwards is read, from BYD's side, on that model
+  const before = (await get('/api/mentions?range=7d&size=1')).j;
+  const camps = (await get('/api/campaigns')).j.campaigns, roles0 = { own: camps.filter((c) => c.role === 'own').map((c) => c.id), competitors: camps.filter((c) => c.role === 'competitor').map((c) => c.id) };
+  await post('/api/brand-roles', { own: [], competitors: [] });
+  await save({ active: 'brand', scope: 'new' }); app.store.upsertMention({ ...app.store.getMention(before.mentions[0].id), id: 'brand-first-post', publishedAt: new Date().toISOString() }, null);
+  app.checks.kick(); await app.checks.done();
+  assert.match((await get('/api/checks/sentiment')).j.error, /Set your own brand/, 'without an own brand it says what to do');
+  app.store.addDeleted(app.store.getMention('brand-first-post'), 'test post');
+  await post('/api/brand-roles', { own: [camps[0].id], competitors: [camps[1].id] });
+  assert.equal((await save({ active: 'brand', scope: 'new' })).status, 200); await app.checks.done();
+  assert.deepEqual((await get('/api/mentions?range=7d&size=1')).j.sentimentCounts, before.sentimentCounts, 'nothing stored is relabelled');
+  const one = app.store.getMention(before.mentions[0].id);
+  app.store.upsertMention({ ...one, id: 'brand-new-post', sentiment: 'positive', publishedAt: new Date().toISOString() }, null);
+  app.checks.kick(); await app.checks.done();
+  assert.equal(app.store.getMention('brand-new-post').sentiment, 'negative');
+  const asked = mock.asked.filter((b) => String(b.messages?.[0]?.content ?? '').startsWith('You label')).at(-1);
+  assert.equal(asked.model, 'anthropic/claude-haiku-5.5');
+  assert.ok(asked.messages[1].content.includes(`point of view of ${camps[0].name},`) && asked.messages[1].content.includes(`(${camps[1].name})`)); assert.doesNotMatch(asked.messages[1].content, /\{brand\}|\{competitors\}/);
+  assert.equal((await get('/api/checks/sentiment')).j.scope, 'new');
+  // all posts: refused when the estimate is more than the credits left
+  const left = (await get('/api/usage')).j;
+  app.store.kvSet('aiBudgetUsd', String(left.spentUsd + 0.000001));
+  const tooMuch = await save({ scope: 'all' });
+  assert.equal(tooMuch.status, 402); assert.match(tooMuch.j.error, /needs about .* credits/);
+  app.store.kvSet('aiBudgetUsd', String(left.budgetUsd));
+  // back to the default, and the models back to theirs
+  await save({ active: null }); for (const id of ['brand-new-post']) app.store.addDeleted(app.store.getMention(id), 'test post');
+  await post('/api/brand-roles', roles0);
+  assert.equal((await post('/api/ai/models', { task: 'sentimentModel', model: null })).status, 200);
+});
+
 test('post checks: noise rules, own sentiment and own tags', async () => {
   const job = (j) => get(`/api/checks/${j}`).then((r) => r.j), save = async (j, b) => { const r = await post(`/api/checks/${j}`, b); return { status: r.status, j: await r.json() }; };
   const all = async (q = '') => (await get(`/api/mentions?range=7d&size=500${q}`)).j;
   const before = await all(), usage0 = (await get('/api/usage')).j.spentUsd;
+  const jobSpend = async () => (await job('noise')).spentUsd + (await job('sentiment')).spentUsd + (await job('tags')).spentUsd, jobs0 = await jobSpend();
   let n = await job('noise');
   assert.equal(n.enabled, false, 'off until someone switches it on');
   assert.equal(n.running, false, 'and it does not say it is reading while it is off');
   assert.deepEqual(n.items.map((x) => x.name), ['Non SEA languages', 'Prohibited themes', 'E-commerce sellers', 'Job vacancies']);
   assert.equal((await save('noise', { items: [{ name: '', prompt: 'x' }] })).status, 400);
-  assert.equal((await save('noise', { items: [{ name: 'A', prompt: 'x'.repeat(1201) }] })).status, 400);
+  assert.equal((await save('noise', { items: [{ name: 'A', prompt: 'x'.repeat(1501) }] })).status, 400);
   assert.equal((await save('noise', { items: [{ name: 'A', prompt: 'x' }, { name: 'a', prompt: 'y' }] })).status, 400);
   assert.equal((await post('/api/checks/nothing', {})).status, 404);
   // trying a rule changes nothing
@@ -1093,22 +1181,35 @@ test('post checks: noise rules, own sentiment and own tags', async () => {
   await save('noise', { enabled: false }); await post('/api/checks/noise/restore', { rule: 'jobs' });
   assert.equal((await all()).total, before.total);
   // sentiment: own prompt replaces the default everywhere; default brings it back; a sync keeps the original
-  const sp = await save('sentiment', { items: [{ name: 'Ours', prompt: 'Everything is negative.' }], window: '7d' });
+  const sp = await save('sentiment', { items: [{ name: 'Ours', prompt: 'Everything is negative.' }] });
   assert.equal(sp.j.active, null); assert.deepEqual((await all()).sentimentCounts, before.sentimentCounts, 'saving a prompt changes nothing');
-  await save('sentiment', { active: sp.j.items[0].id }); await app.checks.done();
+  assert.equal(sp.j.items[0].name, 'Brand perspective', 'Brand perspective is the standard option');
+  const ours = sp.j.items.find((x) => x.name === 'Ours').id;
+  // new posts only: nothing stored is relabelled
+  await save('sentiment', { active: ours }); await app.checks.done();
+  assert.deepEqual((await all()).sentimentCounts, before.sentimentCounts); assert.equal((await job('sentiment')).scope, 'new');
+  // every post: an estimate first, then charged to the AI credits
+  const est = (await post('/api/checks/sentiment/estimate', { active: ours, scope: 'all' }).then((r) => r.json()));
+  assert.ok(est.posts >= before.total && est.totalUsd > 0 && est.perDayUsd > 0 && est.creditsLeftUsd > 0, JSON.stringify(est));
+  const credits0 = (await get('/api/usage')).j.spentUsd;
+  await save('sentiment', { scope: 'all' }); await app.checks.done();
+  const charged = (await get('/api/usage')).j.spentUsd - credits0;
+  assert.ok(charged > 0, 'relabelling uses AI credits');
   const neg = await all(); assert.equal(neg.sentimentCounts.negative, before.total); assert.equal((await get('/api/overview?range=7d')).j.overview.sentiment.negative, neg.total);
   const one = app.store.getMention(neg.mentions[0].id); assert.equal(one.sentiment, 'negative'); app.store.upsertMention(one, null);
   await save('sentiment', { active: null }); assert.deepEqual((await all()).sentimentCounts, before.sentimentCounts);
-  // own tags: on the post and as a filter; made-up letters are dropped; charged with AI tagging
-  const cap = (await get('/api/tagging')).j.capUsd; await post('/api/tagging', { capUsd: 50 });
+  // own tags: on the post and as a filter; made-up letters are dropped; charged to the AI credits
   const tg = await save('tags', { items: [{ name: 'Purchase intent', prompt: 'Wants to buy.' }], enabled: true, window: '7d' }); await app.checks.done();
   const tagged = await all(`&tag=${tg.j.items[0].id}`);
   assert.ok(tagged.total > 0 && tagged.total < before.total && tagged.mentions.every((m) => m.ownTags.length === 1 && m.ownTags[0] === 'Purchase intent'));
-  await save('tags', { enabled: false, items: [] }); await post('/api/tagging', { capUsd: cap }); assert.ok((await all()).mentions.every((m) => !m.ownTags));
-  assert.equal((await get('/api/usage')).j.spentUsd, usage0, 'reading posts is not charged to the AI allowance');
-  // a limit of zero stops it
-  await save('noise', { capUsd: 0, enabled: true }); assert.equal((await job('noise')).capReached, true); assert.equal((await post('/api/ai/checks/noise/try', { items: n.items })).status, 402);
-  await save('noise', { capUsd: 1, enabled: false });
+  await save('tags', { enabled: false, items: [] }); assert.ok((await all()).mentions.every((m) => !m.ownTags));
+  const jobsDelta = (await jobSpend()) - jobs0;
+  assert.ok(jobsDelta > charged, 'noise and own tags were read too');
+  assert.ok(Math.abs((await get('/api/usage')).j.spentUsd - usage0 - jobsDelta) < 1e-6, 'noise, sentiment and own tags are all charged to the AI credits');
+  // no AI credits left stops it
+  const restore = await creditsLeft(0);
+  await save('noise', { enabled: true }); assert.equal((await job('noise')).capReached, true); assert.equal((await post('/api/ai/checks/noise/try', { items: n.items })).status, 402);
+  restore(); await save('noise', { enabled: false });
 });
 
 test('AI rate limit kicks in', async () => {
@@ -1138,4 +1239,21 @@ test('dashboard templates: the page gets six, each fills with data and can be sa
   assert.equal(saved.widgets.length, first.widgets.length);
   assert.equal((await (await fetch(`${base}/api/dashboards/${saved.id}`, { method: 'DELETE', headers: { Origin: base } })).json()).removed, true);
   assert.equal((await get('/api/status')).j.openrouter.prewrite, true);
+});
+
+test('request limit: the page files are not counted, data requests are', async () => {
+  const { createServer } = await import('../src/server/index.mjs');
+  const p = port + 9;
+  const a = await createServer({ env: { PORT: String(p), LOGIN: '0', REQUEST_RATE_PER_MIN: '60', SYNC_PAGE_DELAY_MS: '0', TAG_ENABLED: '0',
+    DXT360_BASE_URL: `http://127.0.0.1:${port + 1}`, OPENROUTER_BASE_URL: `http://127.0.0.1:${port + 1}/openrouter` },
+    secrets: { values: SECRET, sources: { DXT360_USERNAME: 'env', DXT360_PASSWORD: 'env', DXT360_API_KEY: 'env', OPENROUTER_API_KEY: 'env' } }, storeFile: ':memory:' });
+  await new Promise((r) => a.server.listen(p, '127.0.0.1', r));
+  const status = async (path) => (await fetch(`http://127.0.0.1:${p}${path}`)).status;
+  try {
+    for (let i = 0; i < 150; i++) assert.equal(await status(['/', '/app.mjs', '/styles.css', '/views/setup.mjs', '/vendor/preact.mjs'][i % 5]), 200, `page file ${i}`);
+    assert.equal(await status('/api/status'), 200, 'page files used none of the 60 data requests');
+    let limited = false; for (let i = 0; i < 70 && !limited; i++) limited = (await status('/api/status')) === 429;
+    assert.ok(limited, 'data requests are still limited');
+    assert.equal(await status('/app.mjs'), 200, 'and the page still loads');
+  } finally { await a.close(); }
 });

@@ -1,8 +1,8 @@
-// Sign-in for the app's own pages: one shared username and password, and a signed session cookie.
+// Sign-in for the app's own pages: two accounts from the environment, and a signed session cookie.
 //
-// This is a preview gate, not user management: there is a single account, and by default it uses the built-in
-// preview credentials (which the login page shows, so a reviewer can get in). Set LOGIN_USER and LOGIN_PASSWORD to
-// use your own; the page then stops showing them. LOGIN=0 switches sign-in off.
+// The default user (LOGIN_USER, LOGIN_PASSWORD) uses the app; the admin (ADMIN_USER, ADMIN_PASSWORD) can also change the
+// DXT360 key, which resets the data. Without an admin account the default user is the admin. There are no built-in
+// passwords, so with none set nobody can sign in. LOGIN=0 switches sign-in off (local use only).
 //
 // The cookie is "<user>.<expiry>.<signature>": nothing is kept on the server, the signature (HMAC-SHA256 with a
 // random secret created on first run and kept in the local database) is what makes it trustworthy. It is
@@ -25,12 +25,20 @@ export function createSessions({ store, config, env = {}, now = () => Date.now()
   const sign = (body) => crypto.createHmac('sha256', secret()).update(body).digest('base64url');
   const attrs = (maxAge) => `HttpOnly; SameSite=Strict; Path=/; Max-Age=${maxAge}${env.COOKIE_SECURE === '1' ? '; Secure' : ''}`;
 
+  const admin = config.adminPassword ? config.adminUser : null;
+  // An account with no password does not exist. Two accounts with one name would share a role, so the admin's counts.
+  const accounts = [[config.adminUser, config.adminPassword], [config.loginUser, config.loginPassword]].filter(([u, p], i) => u && p && !(i === 1 && u === admin));
+
   return {
     enabled, cookieName: COOKIE,
-    // Both values are compared in constant time (as hashes, so their lengths do not leak either).
+    ready: accounts.length > 0,
+    role: (user) => (!enabled || user === (admin ?? config.loginUser) ? 'admin' : 'user'),
+    // Both values are compared in constant time (as hashes, so their lengths do not leak either), and every account
+    // is looked at, whichever one matches.
     check(user, password) {
-      const u = crypto.timingSafeEqual(sha(user), sha(config.loginUser)), p = crypto.timingSafeEqual(sha(password), sha(config.loginPassword));
-      return u && p;
+      let ok = false;
+      for (const [u, p] of accounts) { const a = crypto.timingSafeEqual(sha(user), sha(u)), b = crypto.timingSafeEqual(sha(password), sha(p)); if (a && b) ok = true; }
+      return ok;
     },
     issue(user) {
       const body = `${b64(user)}.${now() + ttlMs}`;
@@ -48,7 +56,7 @@ export function createSessions({ store, config, env = {}, now = () => Date.now()
       if (!(Number(parts[1]) > now())) return null;
       let user = '';
       try { user = Buffer.from(parts[0], 'base64url').toString('utf8'); } catch { return null; }
-      return user === config.loginUser ? user : null;
+      return accounts.some(([u]) => u === user) ? user : null;
     },
   };
 }

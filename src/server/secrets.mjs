@@ -1,6 +1,6 @@
 // Secret storage. Secrets are read in this order and never sent to the browser or logged:
 //   1. process environment (for hosted deploys: set them in the platform's secret store)
-//   2. macOS Keychain, service "dxt360-orbital" (local default, written by `npm run setup`)
+//   2. macOS Keychain, service "dxt360-ai" (local default, written by `npm run setup`)
 //   3. .env.local in the project root, only if it is readable by the owner alone (0600)
 import { execFile, spawn } from 'node:child_process';
 import { promisify } from 'node:util';
@@ -8,7 +8,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 
 const run = promisify(execFile);
-export const SERVICE = 'dxt360-orbital';
+const SERVICE = 'dxt360-ai';
 export const SECRET_KEYS = ['DXT360_USERNAME', 'DXT360_PASSWORD', 'DXT360_API_KEY', 'OPENROUTER_API_KEY',
   // Optional: live comment lookup on YouTube, TikTok and Instagram, Facebook (comments.mjs).
   'YOUTUBE_API_KEY', 'TIKHUB_API_KEY', 'APIFY_API_KEY'];
@@ -16,7 +16,7 @@ const NAME_RE = /^[A-Z0-9_]+$/;
 
 export const hasKeychain = () => process.platform === 'darwin';
 
-export async function keychainGet(name) {
+async function keychainGet(name) {
   if (!hasKeychain() || !NAME_RE.test(name)) return null;
   try {
     const { stdout } = await run('security', ['find-generic-password', '-s', SERVICE, '-a', name, '-w'], { timeout: 5000 });
@@ -67,15 +67,40 @@ export function readEnvFile(root) {
   return out;
 }
 
+// Changes or adds these names and keeps every other line, comments included; a null value removes the name.
 export function writeEnvFile(root, values) {
   const f = envFilePath(root);
-  const existing = (() => { try { return readEnvFile(root); } catch { return {}; } })();
-  const merged = { ...existing, ...values };
-  const body = Object.entries(merged).map(([k, v]) => `${k}=${JSON.stringify(String(v))}`).join('\n') + '\n';
+  let lines = [];
+  try { lines = fs.readFileSync(f, 'utf8').replace(/\n$/, '').split('\n'); } catch { /* a new file */ }
+  for (const [k, v] of Object.entries(values)) {
+    const at = lines.findIndex((l) => l.match(/^\s*([A-Z0-9_]+)\s*=/)?.[1] === k), line = v === null ? null : `${k}=${JSON.stringify(String(v))}`;
+    if (at < 0) { if (line !== null) lines.push(line); } else if (line === null) lines.splice(at, 1); else lines[at] = line;
+  }
+  const body = lines.join('\n') + '\n';
   const tmp = f + '.tmp';
   fs.writeFileSync(tmp, body, { mode: 0o600 });
   fs.renameSync(tmp, f);
   fs.chmodSync(f, 0o600);
+}
+
+// Save changed values where each one came from, so the next start reads them from the same place. If one cannot be
+// saved, the ones before it are put back and nothing has changed.
+export async function saveSecrets(root, values, sources, old = {}) {
+  const place = (k) => sources[k] || (hasKeychain() ? 'keychain' : 'file');
+  const put = async (k, v) => (place(k) === 'keychain' ? keychainSet(k, v) : writeEnvFile(root, { [k]: v }));
+  const done = [];
+  try { for (const [k, v] of Object.entries(values)) { done.push(k); await put(k, v); } }
+  catch (e) { for (const k of done) if (old[k]) await put(k, old[k]).catch(() => {}); throw e; }
+  for (const k of done) sources[k] = place(k);
+}
+
+// The environment the app reads its settings from: the process's own, then .env.local for what is not set there.
+// The DXT360 and AI keys are left out: they have their own order (loadSecrets).
+export function appEnv(root, env = process.env) {
+  let file = {};
+  try { file = readEnvFile(root); } catch { /* reported by loadSecrets */ }
+  for (const k of SECRET_KEYS) delete file[k];
+  return { ...file, ...env };
 }
 
 // Resolve every secret once at startup. Returns { values, sources } where sources says where each came from.

@@ -1,5 +1,5 @@
 // Excluded accounts, ported from the canvas board (ExcludedAccounts.dc.html), on live data.
-import { html, useApp, useData, api, useState, CHANNELS, CHANNEL_COLOR, initials } from '../lib.mjs';
+import { html, useApp, useData, api, useState, CHANNELS } from '../lib.mjs';
 import { Loading, ErrorBox, Avatar, PostTime, LangTag } from '../components.mjs';
 import { SubNav, useSideCounts } from './mydata.mjs';
 import { SOCIAL } from './postactions.mjs';

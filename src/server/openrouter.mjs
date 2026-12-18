@@ -2,13 +2,24 @@
 // Mention text is untrusted input: prompts fence it as data, and the UI renders replies as escaped text.
 const TIMEOUT_MS = 120_000;
 
-export class AiError extends Error {
+class AiError extends Error {
   constructor(message, status) { super(message); this.status = status; }
 }
 
 export function createOpenRouter({ baseUrl, apiKey, fetchImpl = globalThis.fetch, onNetError }) {
   const configured = () => Boolean(apiKey);
-  let prices = null, pricesAt = 0;
+  let prices = null, pricesAt = 0, list = null, listAt = 0;
+  // The public model list, kept six hours: prices for spend, and the catalogue the model picker in Setup searches.
+  async function catalog(force = false) {
+    if (!force && list && Date.now() - listAt < 216e5) return list;
+    const r = await fetchImpl(`${baseUrl}/models`, { headers: apiKey ? { Authorization: `Bearer ${apiKey}` } : {} });
+    if (!r.ok) throw new Error(`the model list answered ${r.status}`);
+    const d = await r.json();
+    list = (d.data || []).filter((m) => m && typeof m.id === 'string');
+    listAt = Date.now();
+    prices = new Map(list.map((m) => [m.id, { prompt: Number(m.pricing?.prompt) || 0, completion: Number(m.pricing?.completion) || 0 }])); pricesAt = listAt;
+    return list;
+  }
 
   async function request(body, signal, timeoutMs = TIMEOUT_MS, full = 0) {
     if (!configured()) throw new AiError('The AI key is not set. Run `npm run setup`.', 503);
@@ -24,7 +35,7 @@ export function createOpenRouter({ baseUrl, apiKey, fetchImpl = globalThis.fetch
           headers: {
             Authorization: `Bearer ${apiKey}`,
             'Content-Type': 'application/json',
-            'X-Title': 'DXT360 Orbital prototype',
+            'X-Title': 'DXT360 AI prototype',
           },
           body: JSON.stringify(body),
         });
@@ -120,13 +131,11 @@ export function createOpenRouter({ baseUrl, apiKey, fetchImpl = globalThis.fetch
     // carries token counts but no cost, or when a stream is cancelled before its usage block arrives.
     async pricing(model) {
       try {
-        if (!prices || Date.now() - pricesAt > 864e5) {
-          const r = await fetchImpl(`${baseUrl}/models`, { headers: { Authorization: `Bearer ${apiKey}` } });
-          if (r.ok) { const d = await r.json(); prices = new Map((d.data || []).map((m) => [m.id, { prompt: Number(m.pricing?.prompt) || 0, completion: Number(m.pricing?.completion) || 0 }])); pricesAt = Date.now(); }
-        }
+        if (!prices || Date.now() - pricesAt > 864e5) await catalog(true);
         return prices?.get(model) || null;
       } catch { return null; }
     },
+    models: catalog,
     async checkKey() {
       if (!configured()) return { ok: false };
       const res = await fetchImpl(`${baseUrl}/key`, { headers: { Authorization: `Bearer ${apiKey}` } });

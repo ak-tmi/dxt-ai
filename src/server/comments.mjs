@@ -5,8 +5,8 @@
 //   TikTok, Instagram   TikHub, about $0.002 a page                       TIKHUB_API_KEY
 //   Facebook            Apify's comment reader, priced per comment        APIFY_API_KEY
 // X has no source here: DXT360 itself collects the replies that match a campaign.
-// Field names and paging follow the code OrbitalHQ runs in production for the same endpoints.
-export const SOURCES = {
+// Field names and paging follow the code the production app runs for the same endpoints.
+const SOURCES = {
   7: { platform: 'YouTube', key: 'YOUTUBE_API_KEY', max: 100, perCall: 0, calls: 1, perStat: 0 },
   11: { platform: 'TikTok', key: 'TIKHUB_API_KEY', max: 100, perCall: 0.002, calls: 2, perStat: 0.002 },
   6: { platform: 'Instagram', key: 'TIKHUB_API_KEY', max: 60, perCall: 0.002, calls: 4, perStat: 0.002 },
@@ -25,7 +25,7 @@ export function postRef(m) {
   return null;
 }
 
-export class LookupError extends Error {}
+class LookupError extends Error {}
 
 const text = (v, max = 4000) => String(v ?? '').replace(/[\u0000-\u0008\u000b-\u001f]/g, ' ').trim().slice(0, max);
 const int = (v) => { const n = Number(v); return Number.isFinite(n) && n > 0 ? Math.floor(n) : 0; };

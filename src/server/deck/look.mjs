@@ -15,7 +15,7 @@ const fontScale = (f) => 1 / (WIDE[f] || (NARROW.has(f) ? 1 : 1.12));
 
 // ---- colours that can be read on the template's page
 function readableOn(hex, grounds, min, towards) { let c = hex; for (let i = 0; i < 40 && grounds.some((g) => contrast(c, g) < min); i++) c = mix(c, towards, 0.07); return c; }
-export function palette(ground, { primary, ink } = {}) {
+function palette(ground, { primary, ink } = {}) {
   const dark = contrast('FFFFFF', ground) > contrast('16181D', ground), far = dark ? 'FFFFFF' : '000000', plain = !dark && luminance(ground) > 0.955;
   const text = ink && contrast(ink, ground) >= 7 ? ink : dark ? 'FFFFFF' : NEUTRALS.ink;
   const n = plain ? { ...NEUTRALS, ink: text } : { ink: text, muted: readableOn(mix(text, ground, 0.32), [ground], 5, text), soft: mix(ground, text, dark ? 0.09 : 0.05), line: mix(ground, text, 0.2), grey: mix(ground, text, 0.36), neutral: mix(ground, text, 0.22) };

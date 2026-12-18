@@ -4,12 +4,12 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { normalizeItem, mergeByCampaign, sentimentOf } from '../src/server/normalize.mjs';
+import { normalizeItem, sentimentOf } from '../src/server/normalize.mjs';
 import { overview, influencers, rangeStart, matchQuery, zonedParts } from '../src/server/analytics.mjs';
 import { csvCell } from '../src/server/routes.mjs';
 import { openStore } from '../src/server/store.mjs';
 import { createCache } from '../src/server/cache.mjs';
-import { createDxtClient, fetchAll } from '../src/server/dxt360.mjs';
+import { createDxtClient } from '../src/server/dxt360.mjs';
 import { readEnvFile, writeEnvFile, redactor } from '../src/server/secrets.mjs';
 import { buildContext, createOpenRouter } from '../src/server/openrouter.mjs';
 import { makeItems } from '../scripts/mock-dxt360.mjs';
@@ -30,14 +30,6 @@ test('normalize: drops empty items, rejects non-http urls, detects TikTok by URL
   assert.equal(normalizeItem({ channel_id_i: 3, content_t: 'x', link_s: 'javascript:alert(1)' }).url, null);
   assert.equal(normalizeItem({ channel_id_i: 3, message_t: 'x', omni_search_t: 'x', link_s: 'https://www.tiktok.com/@a/video/1' }).channel, 'TikTok');
   assert.deepEqual([sentimentOf(0), sentimentOf(2), sentimentOf(undefined)], ['neutral', 'positive', null]);
-});
-
-test('merge: one mention in two campaigns is counted once with both ids', () => {
-  const a = normalizeItem({ uuid_s: 'x', channel_id_i: 3, content_t: 't' }, 1);
-  const b = normalizeItem({ uuid_s: 'x', channel_id_i: 3, content_t: 't' }, 2);
-  const merged = mergeByCampaign([[a], [b]]);
-  assert.equal(merged.length, 1);
-  assert.deepEqual(merged[0].campaignIds.sort(), [1, 2]);
 });
 
 test('overview: every tally adds up to the total', () => {
@@ -135,11 +127,9 @@ test('dxt360 client: single login, re-login on 401, retry on 429, pagination cap
   const c = createDxtClient({ baseUrl: 'https://dxt.test', creds: { DXT360_USERNAME: 'u', DXT360_PASSWORD: 'p', DXT360_API_KEY: 'code' }, fetchImpl, sleep: async () => {} });
   await Promise.all([c.login(), c.login()]);
   assert.equal(logins, 1, 'concurrent logins share one request');
-  const r = await fetchAll(c, { campaignIds: [1], startTs: 0, max: 150 });
+  const a = await c.latestPage({ campaignIds: [1], startTs: 0, limit: 100 }), b = await c.latestPage({ campaignIds: [1], startTs: 0, limit: 100, cursor: a.next });
   assert.equal(logins, 2, '401 triggers exactly one re-login');
-  assert.equal(r.items.length, 150);
-  assert.equal(r.total, 250);
-  assert.equal(r.truncated, true);
+  assert.deepEqual([a.items.length, a.total, a.items[0].uuid_s, b.items[0].uuid_s], [100, 250, 'i0', 'i100']);
 });
 
 test('dxt360 client: missing credentials fail fast with setup hint', async () => {
@@ -508,6 +498,33 @@ test('store search: LIKE for plain letters, Unicode lowercase for others, wildca
   assert.deepEqual([...store.searchIds(0, 'đại lý')].sort(), ['2'], 'Unicode capitals fold');
 });
 
+test('search wildcards: * any letters, ? one letter, whole words; in the text, titles, authors and AI tags', async () => {
+  const { queryMatcher, searchTerms, highlightRegExp } = await import('../public/search.mjs');
+  const m = queryMatcher('elec* c?r');
+  assert.deepEqual(['Electric car', 'electrification', 'card', 'selected', 'a cur'].map(m), [true, true, false, false, true]);
+  assert.equal(queryMatcher('*tric')('metric'), true, 'leading wildcard');
+  assert.equal(queryMatcher('car')('carpet'), true, 'plain terms still match inside words');
+  assert.equal(queryMatcher('car', { whole: true })('carpet'), false, 'tags match whole words');
+  assert.equal(queryMatcher('a.b')('axb'), false, 'other symbols are literal');
+  assert.deepEqual(searchTerms('* ?? ok'), ['ok'], 'terms that are only wildcards are dropped');
+  assert.deepEqual('an electric car'.split(highlightRegExp('elec*')), ['an ', 'electric', ' car']);
+  const store = openStore(':memory:');
+  const mk = (id, text, extra = {}) => ({ id, publishedAt: '2026-11-20T01:00:00Z', channelId: 3, channel: 'Online Media', author: 'X', title: '', text, sentiment: null, campaignIds: [1], metrics: {}, ...extra });
+  store.upsertMention(mk('1', 'Mobil listrik makin laris'));
+  store.upsertMention(mk('2', 'Mobilitas warga meningkat'));
+  store.upsertMention(mk('3', 'Harga naik', { author: 'Otomotif Daily' }));
+  store.upsertMention(mk('4', 'Điện thoại mới'));
+  store.upsertMention(mk('5', 'tanpa kata kunci'));
+  assert.deepEqual([...store.searchIds(0, 'mobil*')].sort(), ['1', '2'], 'prefix');
+  assert.deepEqual([...store.searchIds(0, 'mobil?')].sort(), [], 'one letter: neither mobil nor mobilitas');
+  assert.deepEqual([...store.searchIds(0, 'l?ris')].sort(), ['1']);
+  assert.deepEqual([...store.searchIds(0, 'oto*', 'authors')], ['3'], 'authors');
+  assert.deepEqual([...store.searchIds(0, 'đi*')], ['4'], 'non-Latin letters');
+  store.setObjects('5', ['sports car']);
+  assert.deepEqual([...store.searchIds(0, 'sport*', 'tags')], ['5'], 'AI tags');
+  assert.deepEqual([...store.searchIds(0, 'sport*')].sort(), ['5'], 'All includes the AI tags');
+});
+
 test('webhooks: private and link-local addresses are refused, public https accepted', async () => {
   const { isPrivateAddress, checkWebhookUrl, createWebhooks } = await import('../src/server/webhooks.mjs');
   for (const ip of ['10.1.2.3', '127.0.0.1', '172.16.0.1', '172.31.255.255', '192.168.1.1', '169.254.169.254', '100.64.0.1', '0.0.0.0', '::1', 'fd00::1', 'fe80::1', '::ffff:10.0.0.1']) assert.equal(isPrivateAddress(ip), true, ip);
@@ -590,6 +607,29 @@ test('sync: while the quota is full nothing is fetched; collection resumes when 
   assert.ok(calls >= 1); assert.equal(store.mentionCount(), 1, 'collects again');
 });
 
+test('sentiment confidence: DXT360 score 0–1 becomes a whole percentage; missing or zero is none', async () => {
+  const { confidenceOf } = await import('../src/server/normalize.mjs');
+  assert.equal(confidenceOf(0.73320436), 73); assert.equal(confidenceOf(1), 100); assert.equal(confidenceOf(0.005), 1);
+  for (const x of [0, undefined, null, '', 'x', 1.5, -0.2]) assert.equal(confidenceOf(x), null);
+});
+
+test('sync now: fetches the newest at once, reports what arrived, and does not fetch again within the gap', async () => {
+  const { createSync } = await import('../src/server/sync.mjs');
+  const store = openStore(':memory:');
+  let calls = 0, nowMs = 1_800_000_000_000, fail = false;
+  const dxt = { latestPage: async () => { calls++; if (fail) throw new Error('timeout'); return { items: [{ uuid_s: `n${calls}`, channel_id_i: 3, content_t: 'x', published_ts_l: Math.floor(nowMs / 1000) - 60, campaign_id_ls: [1] }], next: null }; } };
+  const sync = createSync({ dxt, store, log: { warn() {} }, getCampaignIds: async () => [1], pageDelayMs: 0, now: () => nowMs, sleep: async () => {} });
+  sync.ensure(Math.floor(nowMs / 1000) - 3600); await sync.run();
+  assert.equal(calls, 1);
+  nowMs += 20_000; // inside the usual 60 s wait: a normal check would not fetch, sync now does
+  sync.ensure(Math.floor(nowMs / 1000) - 3600); await sync.run(); assert.equal(calls, 1, 'no fetch from a normal check');
+  const r = await sync.force(); assert.equal(calls, 2); assert.equal(r.added, 1); assert.equal(r.error, null);
+  const again = await sync.force(); assert.equal(calls, 2, 'a second click right after does not fetch'); assert.equal(again.recent, true);
+  nowMs += 20_000; fail = true;
+  const bad = await sync.force(); assert.equal(bad.error, 'timeout'); assert.equal(bad.added, 0);
+  fail = false; const retry = await sync.force(); assert.equal(calls, 4, 'after a failure the next click fetches at once'); assert.equal(retry.error, null);
+});
+
 test('tagging: model output is validated; the cap and failures stop the pipeline cleanly', async () => {
   const { parseEntities, parseObjects, aggregateEntities, createTagger } = await import('../src/server/tagger.mjs');
   const out = parseEntities('Here you go:\n{"results":[{"i":1,"entities":[{"t":"person","n":"  Andi <b>Wijaya</b> "},{"t":"PER","n":"andi wijaya"},{"t":"Work of art","n":"Laskar Pelangi"},{"t":"HACK","n":"zzz"},{"t":"MONEY","n":"Rp300 juta"}]},{"i":9,"entities":[{"t":"PERSON","n":"out of range"}]}]}', 2);
@@ -619,7 +659,8 @@ test('tagging: model output is validated; the cap and failures stop the pipeline
       if (img && messages[0].content[1].image_url.url.endsWith('/1.jpg')) { const e = new Error('The AI service returned 400'); e.upstream = 400; throw e; }
       return { text: img ? '{"objects":["car"]}' : '{"results":[]}', model: 'm', usage: { cost: 0.4 }, cut: false };
     } };
-    const t = createTagger({ store, ai, config: { tz: 'Asia/Jakarta', tagModel: 'm', tagEnabled: true, tagBudgetUsd: cap, tagWindow: 'today' }, pauseMs: 0, sleep: async () => {} });
+    let spent = 0; const usage = { remaining: () => Math.max(0, cap - spent), record: async ({ usage: u }) => { spent += u.cost; return u.cost; } };
+    const t = createTagger({ store, ai, usage, config: { tz: 'Asia/Jakarta', tagModel: 'm', tagEnabled: true, tagWindow: 'today' }, pauseMs: 0, sleep: async () => {} });
     await t.kick();
     return { calls, st: t.status(), store };
   };

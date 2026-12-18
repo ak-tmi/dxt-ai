@@ -6,7 +6,7 @@
 //   npm run setup -- --reset remove stored credentials
 import readline from 'node:readline';
 import { ROOT, MODELS, loadConfig, writeSettings } from '../src/server/config.mjs';
-import { SECRET_KEYS, loadSecrets, keychainSet, keychainDelete, hasKeychain, writeEnvFile, envFilePath } from '../src/server/secrets.mjs';
+import { SECRET_KEYS, loadSecrets, keychainSet, keychainDelete, hasKeychain, writeEnvFile, envFilePath, appEnv } from '../src/server/secrets.mjs';
 import { createDxtClient } from '../src/server/dxt360.mjs';
 import { createOpenRouter } from '../src/server/openrouter.mjs';
 import { normalizeItem } from '../src/server/normalize.mjs';
@@ -56,21 +56,22 @@ async function checkDxt(creds, baseUrl) {
 async function store(values) {
   if (hasKeychain()) {
     for (const [k, v] of Object.entries(values)) await keychainSet(k, v);
-    return 'macOS Keychain (service "dxt360-orbital")';
+    return 'macOS Keychain (service "dxt360-ai")';
   }
   writeEnvFile(ROOT, values);
   return `${envFilePath(ROOT)} (readable by you only)`;
 }
 
 async function main() {
-  const config = loadConfig();
+  const config = loadConfig(appEnv(ROOT));
   if (args.has('--reset')) {
     for (const k of SECRET_KEYS) await keychainDelete(k);
-    if (fs.existsSync(envFilePath(ROOT))) fs.rmSync(envFilePath(ROOT));
+    // The file also holds settings such as the sign-in accounts; only the keys go.
+    if (fs.existsSync(envFilePath(ROOT))) writeEnvFile(ROOT, Object.fromEntries(SECRET_KEYS.map((k) => [k, null])));
     console.log(green('Stored credentials removed.'));
     return;
   }
-  const { values: saved, sources } = await loadSecrets(ROOT);
+  const { values: saved } = await loadSecrets(ROOT);
   if (args.has('--check')) {
     console.log(bold('Checking stored credentials…'));
     await report(saved, config);
@@ -81,12 +82,12 @@ async function main() {
     process.exit(1);
   }
 
-  console.log(bold('\nDXT360 × Orbital setup'));
+  console.log(bold('\nDXT360 AI setup'));
   console.log(dim(`Secrets are stored in ${hasKeychain() ? 'your macOS Keychain' : '.env.local with permissions 600'} and only the local server reads them.`));
   console.log(dim('They are never sent to the browser, written to logs, or committed to git.\n'));
 
-  console.log(bold('1. DXT360 data API') + dim('  (same login OrbitalHQ uses)'));
-  console.log(dim('   Copy the three values from Render: dashboard.render.com > orbitalhq (srv-d76v1mdm5p6s73a68er0) > Environment.'));
+  console.log(bold('1. DXT360 data API') + dim('  (same login the production app uses)'));
+  console.log(dim('   Copy the three values from Render: dashboard.render.com > the production web service (srv-d76v1mdm5p6s73a68er0) > Environment.'));
   console.log(dim('   Click the eye icon to reveal a value, copy it, and paste it here. Pasted secrets show as * only.'));
   const next = {};
   next.DXT360_USERNAME = (await ask('   DXT360_USERNAME', { current: !!saved.DXT360_USERNAME })) || saved.DXT360_USERNAME;
@@ -101,10 +102,17 @@ async function main() {
   const model = MODELS[pick - 1]?.id || config.model;
 
   console.log('\n' + bold('3. Live figures and comments (optional)') + dim('  (Update engagements, Retrieve comments and Follow post in My Data; press Enter to skip)'));
-  console.log(dim('   OrbitalHQ uses the same names, so its values work here too (Render > orbitalhq > Environment).'));
+  console.log(dim('   The production app uses the same names, so its values work here too (Render > srv-d76v1mdm5p6s73a68er0 > Environment).'));
   next.YOUTUBE_API_KEY = (await ask('   YOUTUBE_API_KEY (YouTube, free daily quota)', { hidden: true, current: !!saved.YOUTUBE_API_KEY })) || saved.YOUTUBE_API_KEY;
   next.TIKHUB_API_KEY = (await ask('   TIKHUB_API_KEY (TikTok and Instagram, about $0.002 a request)', { hidden: true, current: !!saved.TIKHUB_API_KEY })) || saved.TIKHUB_API_KEY;
   next.APIFY_API_KEY = (await ask('   APIFY_API_KEY (Facebook, about $0.005 a post and $0.0025 a comment)', { hidden: true, current: !!saved.APIFY_API_KEY })) || saved.APIFY_API_KEY;
+
+  if (saved.DXT360_API_KEY && next.DXT360_API_KEY !== saved.DXT360_API_KEY) {
+    console.log('\n' + red(bold('   CRITICAL: this is a different DXT360 API key.')));
+    console.log(red('   All data in the app is reset when the key changes: posts, dashboards, reports, summaries, API keys and webhooks.'));
+    console.log(red('   At the next start the app holds until an admin confirms the reset there. It cannot be undone after that.'));
+    if ((await ask('   Type RESET to go on with the new key')) !== 'RESET') { console.log('Nothing saved.'); return; }
+  }
 
   const ok = await report(next, { ...config, model });
   const values = Object.fromEntries(Object.entries(next).filter(([, v]) => v));

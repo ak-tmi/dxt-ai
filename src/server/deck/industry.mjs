@@ -1,7 +1,7 @@
 // Industry Trends: what the whole category talks about, what is rising, and where the brand has room.
-import { createKit, num, up, pts, CW, M } from './kit.mjs';
+import { createKit, num, up, CW, M } from './kit.mjs';
 import { int, pc, signed, signedPc, perPost, fitSize, clampLines, textHeight } from './text.mjs';
-import { stats, change, pct, shortDate } from './facts.mjs';
+import { stats, change, pct } from './facts.mjs';
 import { wordsFrom } from './words.mjs';
 import { whole, each } from './copy.mjs';
 import { languages, topPosts, groupBy, seePost, seeStats, DEFS } from './parts.mjs';

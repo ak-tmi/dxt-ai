@@ -7,7 +7,7 @@ export const SOCIAL = new Set([1, 2, 6, 7, 11, 12]);
 const DAY = 86400;
 
 // A report covers full days only, up to yesterday, so a half-finished today never looks like a drop.
-export const DECK_DAYS = { today: 1, '7d': 7, '30d': 30 };
+const DECK_DAYS = { today: 1, '7d': 7, '30d': 30 };
 export function deckPeriod(range, tz, nowMs = Date.now()) {
   const days = DECK_DAYS[range] || 7;
   const end = rangeStart('today', tz, nowMs);
@@ -57,7 +57,7 @@ export function stats(list) {
 export const change = (a, b) => (b > 0 ? ((a - b) / b) * 100 : null);
 export const byEngagement = (a, b) => (b.metrics.engagement - a.metrics.engagement) || (b.metrics.reach - a.metrics.reach) || (a.id < b.id ? -1 : 1);
 // Shown in a client's report: phone numbers are left out, and a post with swear words is not picked as an example.
-export const RUDE = /\b(fuck\w*|shit\w*|bitch\w*|cunt|asshole|motherf\w*|anjing|anjir|bangsat|kontol|memek|ngentot|jancok|tolol|goblok|babi|caralho|porra|puta)\b|เหี้ย|ควย|สัส/i;
+const RUDE = /\b(fuck\w*|shit\w*|bitch\w*|cunt|asshole|motherf\w*|anjing|anjir|bangsat|kontol|memek|ngentot|jancok|tolol|goblok|babi|caralho|porra|puta)\b|เหี้ย|ควย|สัส/i;
 const noPhone = (t) => t.replace(/(?:\+\d{1,3}[ -]?\(?\d|(?<![\d.,])0[1-9]|(?<![\d.,])(?:62|66|60|84)[89])(?:[ -]?\d){6,11}(?![\d.,%])/g, '[phone]');
 export const brief = (m, n = 300) => ({
   id: m.id, channel: m.channel, channelId: m.channelId, author: m.author, handle: m.handle, url: m.url, date: m.date,

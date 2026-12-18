@@ -1,7 +1,7 @@
 // Setup sections for the public API, MCP and webhooks. Keys and signing secrets are shown once,
 // when created; after that only a short prefix (keys) or nothing (secrets) is shown.
 import { html, fmtCredits, creditsNumber, toCredits, fromCredits, useApp, useData, api, useState, useEffect, fmtN } from '../lib.mjs';
-import { PostTime, LangTag } from '../components.mjs';
+import { PostTime, LangTag, Loading, LoadingCard } from '../components.mjs';
 
 const H2 = 'margin: 0; font-family: var(--font-d); font-weight: 700; font-size: 19px; letter-spacing: -0.02em';
 const SUB = 'margin: 4px 0 0; font-size: 13px; color: var(--muted)';
@@ -57,7 +57,7 @@ function Keys({ k, fresh, setFresh, example, after = null }) {
       <div style="font-size: 12px; color: var(--muted)">Can read</div>
       <${CampaignPick} value=${scope} onChange=${setScope} />
     </form>
-    ${keys.length ? html`<div style="display: flex; flex-direction: column">${keys.map((x) => html`<div style="display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; padding: 10px 0; border-top: 1px solid var(--border); font-size: 13px">
+    ${!k.data ? html`<${Loading} label="Loading your keys" />` : keys.length ? html`<div style="display: flex; flex-direction: column">${keys.map((x) => html`<div style="display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; padding: 10px 0; border-top: 1px solid var(--border); font-size: 13px">
       <span style="font-weight: 700">${x.name}</span><code>${x.prefix}…</code>
       <span style="color: var(--muted); font-size: 12px">${x.campaignIds ? x.campaignIds.map((id) => campaigns.find((c) => c.id === id)?.name || id).join(', ') : 'all campaigns'} · last used ${fmt(x.lastUsedAt)}</span>
       <button type="button" class="btn btn-sm" style="margin-left: auto" onClick=${() => revoke(x)}>Revoke</button></div>`)}</div>` : html`<p style="margin: 0; font-size: 13px; color: var(--muted)">No keys yet.</p>`}`;
@@ -152,7 +152,7 @@ export function Webhooks() {
       <div style="font-size: 12px; color: var(--muted)">For</div>
       <${CampaignPick} value=${scope} onChange=${setScope} />
     </form>
-    ${hooks.length ? html`<div style="display: flex; flex-direction: column">${hooks.map((h) => html`<div style="display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; padding: 10px 0; border-top: 1px solid var(--border); font-size: 13px">
+    ${!w.data ? html`<${Loading} label="Loading your webhooks" />` : hooks.length ? html`<div style="display: flex; flex-direction: column">${hooks.map((h) => html`<div style="display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; padding: 10px 0; border-top: 1px solid var(--border); font-size: 13px">
       <span style="font-weight: 700; overflow-wrap: anywhere">${h.url}</span>
       <span style="color: var(--muted); font-size: 12px">${h.events.map((ev) => EVENT_TEXT[ev] || ev).join(' · ')} · ${h.campaignIds ? h.campaignIds.map((id) => campaigns.find((c) => c.id === id)?.name || id).join(', ') : 'all campaigns'}</span>
       <span style="margin-left: auto; display: flex; gap: 6px"><button type="button" class="btn btn-sm" disabled=${busy === h.id} onClick=${() => test(h)}>${busy === h.id ? 'Sending…' : 'Send test'}</button><button type="button" class="btn btn-sm" onClick=${() => remove(h)}>Remove</button></span></div>`)}</div>` : html`<p style="margin: 0; font-size: 13px; color: var(--muted)">No webhooks yet.</p>`}
@@ -187,7 +187,7 @@ export function Quota() {
   const q = useQuota();
   const [edit, setEdit] = useState(null);
   const d = q.data;
-  if (!d) return null;
+  if (!d) return html`<${LoadingCard} />`;
   const save = async (e) => {
     e.preventDefault();
     try { await api('/api/quota', { method: 'POST', body: { messages: Number(edit.messages), campaigns: Number(edit.campaigns) } }); notify({ msg: 'Plan quota updated.' }); setEdit(null); quotaChanged(); }
@@ -214,31 +214,23 @@ export function Tagging() {
   const [cap, setCap] = useState(null);
   const d = t.data;
   useEffect(() => { if (!d?.enabled || d.capReached || d.error || !(d.running || d.entities?.pending || d.objects?.pending)) return undefined; const id = setTimeout(t.reload, 4000); return () => clearTimeout(id); }, [d]);
-  if (!d || d.entities === undefined) return null;
+  if (!d || d.entities === undefined) return html`<${LoadingCard} />`;
   const set = async (body, msg) => { try { await api('/api/tagging', { method: 'POST', body }); notify({ msg }); setCap(null); t.reload(); } catch (e) { notify({ msg: e.message }); } };
-  const used = d.capUsd ? Math.min(1, d.spentUsd / d.capUsd) : 1;
   const INPUT = 'height: 36px; padding: 0 10px; border-radius: 10px; border: 1px solid var(--border); background: var(--surface2); color: var(--text); font: inherit; font-size: 13px';
   const line = (label, p) => html`<div style="flex: 1 1 220px; min-width: 0; padding: 12px 14px; border-radius: 14px; background: var(--surface2); border: 1px solid var(--border)"><div style="font-size: 12px; color: var(--muted)">${label}</div><div style="font-family: var(--font-d); font-size: 20px; font-weight: 700; font-variant-numeric: tabular-nums">${fmtN(p.tagged)} <span style="font-size: 13px; font-weight: 500; color: var(--muted)">of ${fmtN(p.total)}</span></div><div style="font-size: 12px; color: var(--muted)">${p.pending ? `${fmtN(p.pending)} waiting` : 'all done'}</div></div>`;
   return html`<section id="tagging" class="glass" aria-labelledby="tg-h" style=${SECTION}>
-    <div><h2 id="tg-h" style=${H2}>AI tagging</h2><p style=${SUB}>AI reads each post to find named entities, and looks at its picture to list what is in it. This is a cost per post, so it has its own credit limit, separate from the AI allowance in the header.</p></div>
+    <div><h2 id="tg-h" style=${H2}>AI tagging</h2><p style=${SUB}>AI reads each post to find named entities, and looks at its picture to list what is in it. It is a cost per post, charged to your AI credits (the gauge in the header), and stops when they are used up.</p></div>
     <div style="display: flex; flex-wrap: wrap; align-items: center; gap: 10px 18px">
       <label style="display: inline-flex; align-items: center; gap: 8px; font-size: 14px; font-weight: 700"><input type="checkbox" checked=${d.enabled} onChange=${() => set({ enabled: !d.enabled }, d.enabled ? 'AI tagging switched off.' : 'AI tagging switched on.')} style="width: 16px; height: 16px; accent-color: var(--cta)" />Tag posts with AI</label>
       <label style="display: inline-flex; align-items: center; gap: 8px; font-size: 13px; color: var(--muted)">Posts from
         <select value=${d.window} onChange=${(e) => set({ window: e.currentTarget.value }, 'Tagging period updated.')} style=${INPUT}><option value="today">today</option><option value="7d">the last 7 days</option><option value="30d">the last 30 days</option></select></label>
     </div>
-    <div>
-      <div style="display: flex; align-items: baseline; gap: 6px; font-variant-numeric: tabular-nums"><span style="font-family: var(--font-d); font-size: 22px; font-weight: 700">${creditsNumber(d.spentUsd)}</span><span style="font-size: 13px; color: var(--muted)">of ${fmtCredits(d.capUsd)} used</span></div>
-      <div role="img" aria-label=${`${Math.round(used * 100)}% of the tagging credit limit used`} style="height: 8px; border-radius: 999px; background: var(--track); overflow: hidden; margin-top: 8px"><span style=${`display: block; height: 100%; width: ${(used * 100).toFixed(1)}%; background: ${d.capReached ? 'var(--neg)' : 'var(--cta)'}`}></span></div>
-    </div>
+    ${html`<div style="display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px 18px; font-size: 13px; color: var(--muted); font-variant-numeric: tabular-nums"><span>Uses your AI credits: <b style="color: var(--text)">${fmtCredits(d.creditsLeftUsd)}</b> left</span><span>${fmtCredits(d.spentUsd)} used on tagging so far</span></div>`}
     ${d.error ? html`<p role="alert" style="margin: 0; font-size: 13px; color: var(--neg-text)">Tagging stopped: ${d.error}. It tries again by itself.</p>`
-      : d.capReached ? html`<p role="status" style="margin: 0; font-size: 13px; color: var(--muted)">The limit is reached, so tagging is paused. Raise it to continue.</p>`
+      : d.capReached ? html`<p role="status" style="margin: 0; font-size: 13px; color: var(--muted)">Your AI credits are used up, so tagging is paused. Raise the allowance from the credits gauge in the header.</p>`
       : d.enabled && d.running ? html`<p role="status" style="margin: 0; font-size: 13px; color: var(--muted)"><span class="spinner" style="display: inline-block; vertical-align: -2px; width: 12px; height: 12px"></span> Tagging now…</p>` : null}
     <div style="display: flex; flex-wrap: wrap; gap: 12px">${line('Posts tagged for entities', d.entities)}${line('Images analysed', d.objects)}</div>
-    ${cap === null ? html`<button type="button" class="btn" style="align-self: flex-start" onClick=${() => setCap(String(Math.round(toCredits(d.capUsd))))}>Change credit limit</button>`
-      : html`<form onSubmit=${(e) => { e.preventDefault(); set({ capUsd: fromCredits(cap) }, 'Tagging credit limit updated.'); }} style="display: flex; flex-wrap: wrap; gap: 8px; align-items: flex-end">
-        <label style="display: flex; flex-direction: column; gap: 4px; font-size: 12px; color: var(--muted)">Credit limit (total)<input type="number" min="0" max="1000000" step="1" value=${cap} onInput=${(e) => setCap(e.currentTarget.value)} style=${INPUT} /></label>
-        <button class="btn btn-cta">Save</button><button type="button" class="btn" onClick=${() => setCap(null)}>Cancel</button></form>`}
-    <p style="margin: 0; font-size: 12px; color: var(--label)">The limit is a running total, not a monthly budget. A picture shared by many posts is analysed once. Results show under Dashboards → Entities.</p>
+    <p style="margin: 0; font-size: 12px; color: var(--label)">A picture shared by many posts is analysed once. Results show under Dashboards → Entities.</p>
   </section>`;
 }
 
@@ -249,12 +241,12 @@ export function VideoProgrammes() {
   const [name, setName] = useState('');
   const [cap, setCap] = useState(null);
   const d = p.data;
-  if (!d) return null;
+  if (!d) return html`<${LoadingCard} />`;
   const save = async (names, msg) => { try { await api('/api/video-news/programmes', { method: 'POST', body: { names } }); notify({ msg }); p.reload(); } catch (e) { notify({ msg: e.message }); } };
   const auto = async (body, msg) => { try { await api('/api/video-news/auto', { method: 'POST', body }); notify({ msg }); setCap(null); p.reload(); } catch (e) { notify({ msg: e.message }); } };
   const has = (n) => d.programmes.some((x) => x.toLowerCase() === n.toLowerCase());
   const add = (n) => { const v = n.trim(); if (!v || has(v)) return; save([...d.programmes, v], `${v} added.`); setName(''); };
-  const a = d.auto, used = a.capUsd ? Math.min(1, a.spentUsd / a.capUsd) : 1;
+  const a = d.auto;
   const INPUT = 'height: 36px; padding: 0 10px; border-radius: 10px; border: 1px solid var(--border); background: var(--surface2); color: var(--text); font: inherit; font-size: 13px';
   const open = d.suggestions.filter((x) => !x.listed).slice(0, 18);
   return html`<section id="video-news" class="glass" aria-labelledby="vn-h" style=${SECTION}>
@@ -274,17 +266,12 @@ export function VideoProgrammes() {
     </div>` : null}
     <div style="border-top: 1px solid var(--border); padding-top: 14px; display: flex; flex-direction: column; gap: 10px">
       <label style="display: inline-flex; align-items: center; gap: 8px; font-size: 14px; font-weight: 700"><input type="checkbox" checked=${a.enabled} onChange=${() => auto({ enabled: !a.enabled, lang }, a.enabled ? 'Automatic video summaries switched off.' : 'Automatic video summaries switched on.')} style="width: 16px; height: 16px; accent-color: var(--cta)" />Summarise today's new videos from these programmes automatically</label>
-      <p style="margin: 0; font-size: 12px; color: var(--muted)">Off: a video is summarised when someone asks, against the AI allowance. On: new videos are summarised as they arrive, as a background cost with its own credit limit (roughly a fifth of a credit per minute of video; lengths are not known before a video is read).</p>
+      <p style="margin: 0; font-size: 12px; color: var(--muted)">Off: a video is summarised when someone asks, against the AI allowance. On: new videos are summarised as they arrive, also charged to your AI credits (roughly a fifth of a credit per minute of video; lengths are not known before a video is read).</p>
       <div style="display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; font-size: 13px; font-variant-numeric: tabular-nums">
-        <span><b>${creditsNumber(a.spentUsd)}</b> of ${fmtCredits(a.capUsd)} used</span>
-        <span role="img" aria-label=${`${Math.round(used * 100)}% of the video credit limit used`} style="flex: 1 1 160px; height: 8px; border-radius: 999px; background: var(--track); overflow: hidden"><span style=${`display: block; height: 100%; width: ${(used * 100).toFixed(1)}%; background: ${a.capReached ? 'var(--neg)' : 'var(--cta)'}`}></span></span>
+        <span>Uses your AI credits: <b>${fmtCredits(a.creditsLeftUsd)}</b> left · ${fmtCredits(a.spentUsd)} used on automatic summaries</span>
         <span style="color: var(--muted)">Today: ${fmtN(a.today.videos)} ${a.today.videos === 1 ? 'video' : 'videos'}, ${fmtN(a.today.pending)} waiting</span>
       </div>
       ${a.error ? html`<p role="alert" style="margin: 0; font-size: 13px; color: var(--neg-text)">Stopped: ${a.error}. It tries again by itself.</p>` : null}
-      ${cap === null ? html`<button type="button" class="btn" style="align-self: flex-start" onClick=${() => setCap(String(Math.round(toCredits(a.capUsd))))}>Change credit limit</button>`
-        : html`<form onSubmit=${(e) => { e.preventDefault(); auto({ capUsd: fromCredits(cap) }, 'Video credit limit updated.'); }} style="display: flex; flex-wrap: wrap; gap: 8px; align-items: flex-end">
-          <label style="display: flex; flex-direction: column; gap: 4px; font-size: 12px; color: var(--muted)">Credit limit (total)<input type="number" min="0" max="1000000" step="1" value=${cap} onInput=${(e) => setCap(e.currentTarget.value)} style=${INPUT} /></label>
-          <button class="btn btn-cta">Save</button><button type="button" class="btn" onClick=${() => setCap(null)}>Cancel</button></form>`}
     </div>
   </section>`;
 }
@@ -297,7 +284,8 @@ export function Lemon8Source() {
   const [regions, setRegions] = useState(null);
   const d = l.data;
   useEffect(() => { if (!d?.running) return undefined; const id = setTimeout(l.reload, 4000); return () => clearTimeout(id); }, [d]);
-  if (!d || !d.available) return null;
+  if (!d) return html`<${LoadingCard} />`;
+  if (!d.available) return null;
   const post = async (path, body, msg) => { try { await api(path, { method: 'POST', body }); if (msg) notify({ msg }); l.reload(); } catch (e) { notify({ msg: e.message }); } };
   const INPUT = 'height: 36px; padding: 0 10px; border-radius: 10px; border: 1px solid var(--border); background: var(--surface2); color: var(--text); font: inherit; font-size: 13px; min-width: 0';
   const saveWords = (c) => { const raw = words[c.id]; if (raw === undefined) return; const list = raw.split(',').map((x) => x.trim()).filter(Boolean); post('/api/lemon8', { keywords: { [c.id]: list } }, list.length ? `Lemon8 keywords saved for ${c.name}.` : `${c.name} is no longer collected from Lemon8.`); setWords(({ [c.id]: _, ...rest }) => rest); };

@@ -15,7 +15,7 @@ export const MODELS = [
   { id: 'anthropic/claude-haiku-5.5', label: 'Claude Haiku 5.5 (cheapest, simple tasks)' },
 ];
 
-export function readSettings() {
+function readSettings() {
   try { return JSON.parse(fs.readFileSync(SETTINGS_FILE, 'utf8')); } catch { return {}; }
 }
 
@@ -50,12 +50,15 @@ export function loadConfig(env = process.env) {
     // Shown in the header. The DXT360 data API gives a client number but no account name, so it is set here
     // or in Setup.
     accountName: String(env.ACCOUNT_NAME || s.accountName || '').slice(0, 60),
-    // Sign-in for the app's pages: one shared account. Until LOGIN_USER and LOGIN_PASSWORD are set, the built-in
-    // preview credentials below are used and the login page shows them. LOGIN=0 switches sign-in off.
+    // Sign-in for the app's pages: a default user and an admin, both from the environment (or .env.local). There are no
+    // built-in passwords: without one, nobody can sign in. Without an admin, the default user is the admin.
+    // LOGIN_PREVIEW=1 shows the default user (never the admin) on the login page; LOGIN=0 switches sign-in off.
     loginEnabled: env.LOGIN !== '0',
     loginUser: env.LOGIN_USER || 'demo',
-    loginPassword: env.LOGIN_PASSWORD || 'demopreview',
-    loginPreview: !env.LOGIN_USER && !env.LOGIN_PASSWORD,
+    loginPassword: env.LOGIN_PASSWORD || '',
+    adminUser: env.ADMIN_USER || 'admin',
+    adminPassword: env.ADMIN_PASSWORD || '',
+    loginPreview: env.LOGIN_PREVIEW === '1' && Boolean(env.LOGIN_PASSWORD),
     sessionDays: int(env.SESSION_DAYS, 7, 1, 90),
     cacheTtlMs: int(env.CACHE_TTL_SECONDS, 120, 10, 3600) * 1000,
     retentionDays: 30,
@@ -64,7 +67,6 @@ export function loadConfig(env = process.env) {
     // user-facing AI allowance. Off-switch, cap and window can be changed in Setup.
     tagModel: env.TAG_MODEL || s.tagModel || 'google/gemma-4-31b-it',
     tagEnabled: (env.TAG_ENABLED ?? '1') !== '0',
-    tagBudgetUsd: Math.min(10000, Math.max(0, Number(env.TAG_BUDGET_USD ?? 1))),
     tagWindow: ['today', '7d', '30d'].includes(env.TAG_WINDOW) ? env.TAG_WINDOW : 'today',
     // Video: a speech-capable model writes down what is said (it reads YouTube links itself; X video files are
     // sent to it), then a text model summarises the transcript. On demand this counts against the AI allowance;
@@ -72,9 +74,10 @@ export function loadConfig(env = process.env) {
     speechModel: env.SPEECH_MODEL || s.speechModel || 'google/gemini-3.5-flash-lite',
     videoSummaryModel: env.VIDEO_SUMMARY_MODEL || s.videoSummaryModel || env.TAG_MODEL || 'google/gemma-4-31b-it',
     // Translating one post in the detail panel, on demand: a low-cost multilingual model. Counts against the AI allowance.
+    // Sentiment by Brand perspective or the user's own prompt (Setup → Sentiment analysis). Charged to the AI allowance.
+    sentimentModel: env.SENTIMENT_MODEL || s.sentimentModel || env.TAG_MODEL || s.tagModel || 'google/gemma-4-31b-it',
     translateModel: env.TRANSLATE_MODEL || s.translateModel || 'google/gemma-4-31b-it',
     videoAuto: env.VIDEO_AUTO === '1',
-    videoBudgetUsd: Math.min(10000, Math.max(0, Number(env.VIDEO_BUDGET_USD ?? 1))),
     videoMaxFileMb: int(env.VIDEO_MAX_FILE_MB, 18, 1, 40),
     // Lemon8: public hashtag and keyword pages, read politely (a few pages per run, a pause between requests).
     // Off until switched on in Setup.

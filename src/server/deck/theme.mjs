@@ -1,7 +1,7 @@
 // The brand theme of a report: the client's colour, name and logo, and the neutrals that go with them.
 // Colours are used by name everywhere, so a change of brand colour restyles every page and both slide files.
 export const NEUTRALS = { ink: '16181D', muted: '5B616B', soft: 'F3F4F6', line: 'D9DCE1', grey: 'AEB4BC', neutral: 'D3D7DC', white: 'FFFFFF', pos: '1E7F5C', neg: 'B4530A' };
-export const FONT = 'Arial'; // in PowerPoint, Google Slides and Keynote alike, so line breaks hold everywhere
+const FONT = 'Arial'; // in PowerPoint, Google Slides and Keynote alike, so line breaks hold everywhere
 
 const lum = (hex) => { const [r, g, b] = [0, 2, 4].map((i) => parseInt(hex.slice(i, i + 2), 16) / 255).map((c) => (c <= 0.03928 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4)); return 0.2126 * r + 0.7152 * g + 0.0722 * b; };
 export const luminance = lum;

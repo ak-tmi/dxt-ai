@@ -34,7 +34,7 @@ export function wrapLines(text, size, width, bold = false) {
   return lines;
 }
 // Height in inches of a list of paragraphs [{ text, size, bold, after }]; line spacing as in the slide files.
-export const LINE = 1.2;
+const LINE = 1.2;
 export function textHeight(paras, width, line = LINE) {
   return paras.reduce((h, p, i) => h + wrapLines(p.text, p.size, width, p.bold) * (p.size / 72) * line + (i < paras.length - 1 ? (p.after || 0) / 72 : 0), 0);
 }

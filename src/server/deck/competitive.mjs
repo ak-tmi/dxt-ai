@@ -1,6 +1,6 @@
 // Competitive Analysis: where the brand leads, where a rival gains, and which moves to answer.
 import { createKit, num, pts, up, CW, M } from './kit.mjs';
-import { int, pc, signed, perPost, fitSize, textHeight, clampLines } from './text.mjs';
+import { int, pc, signed, perPost, fitSize, clampLines } from './text.mjs';
 import { stats, pct, shortDate } from './facts.mjs';
 import { wordsFrom } from './words.mjs';
 import { whole } from './copy.mjs';

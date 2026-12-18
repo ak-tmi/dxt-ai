@@ -1,5 +1,5 @@
 # ============================================================
-# DXT360 x Orbital prototype — Render Blueprint
+# DXT360 AI prototype — Render Blueprint
 # ============================================================
 # One web service with a persistent disk. Create it from the
 # Render Dashboard → "New → Blueprint" and point it at this repo.
@@ -34,9 +34,9 @@ services:
   # SQLite file on the disk below.
   # ────────────────────────────────────────────────────
   - type: web
-    name: dxt360-orbital
+    name: dxt360-ai
     runtime: node
-    region: singapore          # Same region as OrbitalHQ; cannot be changed after creation.
+    region: singapore          # Same region as the production app; cannot be changed after creation.
 
     # 1 CPU / 2 GB. The app keeps a compact copy of every stored mention in memory:
     # measured locally at about 360 MB for 127,000 mentions (30 days), so plan for
@@ -105,12 +105,18 @@ services:
       - key: APP_ACCESS_TOKEN
         generateValue: true
 
-      # Second gate: the login page. Set your own here. If these are left unset the
-      # app falls back to its built-in preview credentials and SHOWS THEM on the
-      # login page, which is fine on your own computer and not on a public address.
+      # Second gate: the login page. Set your own here: the default user and
+      # the admin. There are no built-in passwords, so until a password is set nobody
+      # can sign in. Do not set LOGIN_PREVIEW here: it shows the default user's
+      # password on the login page.
       - key: LOGIN_USER
         sync: false
       - key: LOGIN_PASSWORD
+        sync: false
+      # The admin can also change the DXT360 API key, which resets all data.
+      - key: ADMIN_USER
+        sync: false
+      - key: ADMIN_PASSWORD
         sync: false
 
       # Name shown in the header (the DXT360 data API gives only a client number).
@@ -118,8 +124,8 @@ services:
         value: Regional Demo
 
       # ── DXT360 data API ──────────────────────────────────
-      # The same three values OrbitalHQ uses; a new sign-in here does not sign
-      # OrbitalHQ out.
+      # The same three values the production app uses; a new sign-in here does not
+      # sign the production app out.
       - key: DXT360_USERNAME
         sync: false
       - key: DXT360_PASSWORD

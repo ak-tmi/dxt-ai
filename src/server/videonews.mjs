@@ -3,22 +3,24 @@
 // The list is chosen in Setup from the channels seen in the data. A video is summarised when someone asks
 // (counted against the AI allowance), or automatically as it arrives when that is switched on. Automatic
 // summaries are a background cost, so they have their own running total and spend cap, like AI tagging.
+import { createUsage } from './usage.mjs';
 import { rangeStart } from './analytics.mjs';
 import { videoRef } from './video.mjs';
 
 const YOUTUBE = 7, MAX_PROGRAMMES = 60, PARALLEL = 2;
 const norm = (s) => String(s || '').trim().toLowerCase();
 
-export function createVideoNews({ store, video, ai, config, log, visible = (x) => x, campaigns = async () => [], langName = () => 'English', now = () => Date.now(), sleep = (ms) => new Promise((r) => setTimeout(r, ms)) }) {
+export function createVideoNews({ store, video, ai, config, log, visible = (x) => x, campaigns = async () => [], langName = () => 'English', now = () => Date.now(), sleep = (ms) => new Promise((r) => setTimeout(r, ms)), usage = createUsage({ store, ai, config, log }) }) {
   let running = null, lastError = null, lastErrorAt = 0;
   const num = (k, d) => { const raw = store.kvGet(k), n = Number(raw); return raw !== null && Number.isFinite(n) ? n : d; };
   const programmes = () => { try { const a = JSON.parse(store.kvGet('newsProgrammes') || '[]'); return Array.isArray(a) ? a.filter((x) => typeof x === 'string') : []; } catch { return []; } };
   const settings = () => ({
     enabled: store.kvGet('videoAuto') === null ? config.videoAuto : store.kvGet('videoAuto') === '1',
-    capUsd: num('videoCapUsd', config.videoBudgetUsd),
     lang: store.kvGet('videoAutoLang') || 'EN',
   });
   const spent = () => num('videoSpentUsd', 0);
+  // Automatic summaries are charged to the AI credits and stop when they are used up.
+  const full = () => usage.remaining() <= 0;
 
   // Videos from the listed programmes among these mentions, one per video (a video matching several posts once).
   function videosOf(items) {
@@ -46,12 +48,12 @@ export function createVideoNews({ store, video, ai, config, log, visible = (x) =
     const worker = async () => {
       for (;;) {
         const { s, pending } = todo();
-        if (state.stop || !s.enabled || !ai.configured() || spent() >= s.capUsd) return;
+        if (state.stop || !s.enabled || !ai.configured() || full()) return;
         const next = pending.find((x) => !busy.has(x.ref.key));
         if (!next) return;
         busy.add(next.ref.key);
         try {
-          await video.analyze(next.m, { lang: s.lang, langName: langName(s.lang), campaigns: await campaigns(), onCost: ({ costUsd }) => { store.kvSet('videoSpentUsd', String(spent() + costUsd)); store.kvSet('videoCalls', String(num('videoCalls', 0) + 1)); } });
+          await video.analyze(next.m, { lang: s.lang, langName: langName(s.lang), campaigns: await campaigns(), onCost: ({ costUsd }) => { usage.record({ action: 'video-auto', usage: { prompt_tokens: 0, completion_tokens: 0, cost: Number(costUsd) || 0 } }); store.kvSet('videoSpentUsd', String(spent() + costUsd)); store.kvSet('videoCalls', String(num('videoCalls', 0) + 1)); } });
         } catch (e) {
           // A video that cannot be read is remembered and skipped; anything else (an outage, no credit) stops the run.
           if (e.status === 422 || e.status === 502) video.markUnreadable(next.m, e.message);
@@ -88,11 +90,10 @@ export function createVideoNews({ store, video, ai, config, log, visible = (x) =
     },
     status() {
       const { s, list, pending } = todo();
-      return { enabled: s.enabled, lang: s.lang, capUsd: s.capUsd, spentUsd: Math.round(spent() * 1e6) / 1e6, capReached: spent() >= s.capUsd, running: Boolean(running), error: lastError, calls: num('videoCalls', 0), today: { videos: list.length, pending: pending.length } };
+      return { enabled: s.enabled, lang: s.lang, spentUsd: Math.round(spent() * 1e6) / 1e6, creditsLeftUsd: usage.remaining(), capReached: full(), running: Boolean(running), error: lastError, calls: num('videoCalls', 0), today: { videos: list.length, pending: pending.length } };
     },
-    set({ enabled, capUsd, lang }) {
+    set({ enabled, lang }) {
       if (typeof enabled === 'boolean') store.kvSet('videoAuto', enabled ? '1' : '0');
-      if (Number.isFinite(capUsd)) store.kvSet('videoCapUsd', String(Math.min(10000, Math.max(0, Math.round(capUsd * 100) / 100))));
       if (typeof lang === 'string' && /^[A-Z]{2}$/.test(lang)) store.kvSet('videoAutoLang', lang);
       lastError = null;
       kick();

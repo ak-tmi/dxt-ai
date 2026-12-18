@@ -1,33 +1,15 @@
-// Word cloud drawn with d3: d3-cloud lays the words out so they do not overlap, a d3 square-root scale sets the
-// type size from each word's count, and d3 draws them as SVG text. Both libraries are loaded only when a cloud
-// is first drawn. Until they are ready, or if they cannot load or the layout fails, `fallback` is shown.
+// Word cloud: d3-cloud lays the words out so they do not overlap, with the type size from the square root of each
+// word's count. The layout code is loaded only when a cloud is first drawn. Until it is ready, or if it cannot load
+// or the layout fails, `fallback` is shown.
 // Words are plain text nodes; nothing here is set as HTML.
 import { html, useEffect, useRef, useState } from '../lib.mjs';
 
-let libs = null;
-// d3 ships its single-file build as a classic script (it sets window.d3); d3-cloud is a module.
-function loadLibs() {
-  libs ??= Promise.all([
-    new Promise((resolve, reject) => {
-      if (window.d3) return resolve(window.d3);
-      const s = document.createElement('script');
-      s.src = '/vendor/d3.min.js'; s.async = true;
-      s.onload = () => (window.d3 ? resolve(window.d3) : reject(new Error('d3 did not load')));
-      s.onerror = () => reject(new Error('d3 did not load'));
-      document.head.append(s);
-    }),
-    import('d3-cloud'),
-  ]).then(([d3, cloud]) => ({ d3, CloudLayout: cloud.default })).catch((e) => { libs = null; throw e; });
-  return libs;
-}
-
 // words: [{ text, value, title }], largest first. Sizes run from `min` to `max` px.
 export function WordCloud({ words, height = 340, min = 13, max = 54, label, fallback }) {
-  const box = useRef(null), svg = useRef(null);
+  const box = useRef(null);
   const [width, setWidth] = useState(0);
   const [state, setState] = useState('loading'); // loading | ready | failed
-  const [shown, setShown] = useState(0);
-  const [drawnH, setDrawnH] = useState(height);
+  const [cloud, setCloud] = useState({ words: [], view: '', h: height, family: '' });
   useEffect(() => {
     const el = box.current;
     if (!el) return undefined;
@@ -41,13 +23,13 @@ export function WordCloud({ words, height = 340, min = 13, max = 54, label, fall
     let live = true;
     (async () => {
       try {
-        const { d3, CloudLayout } = await loadLibs();
+        const { default: CloudLayout } = await import('d3-cloud');
         // The layout measures text on a canvas, so the display font must be loaded first.
         const family = getComputedStyle(box.current).fontFamily;
         try { await Promise.all([document.fonts.load(`700 ${max}px ${family}`), document.fonts.ready]); } catch { /* measure with what is there */ }
-        if (!live || !svg.current) return;
+        if (!live) return;
         const top = words[0].value, low = words[words.length - 1].value;
-        const size = d3.scaleSqrt().domain([low, Math.max(top, low + 1)]).range([min, max]);
+        const root = Math.sqrt, size = (v) => min + ((root(v) - root(low)) / (root(Math.max(top, low + 1)) - root(low))) * (max - min);
         const layout = new CloudLayout().size([width, height]).overflow(false);
         const placed = [];
         for (const [i, w] of words.entries()) {
@@ -55,30 +37,23 @@ export function WordCloud({ words, height = 340, min = 13, max = 54, label, fall
           const at = sprite && layout.place(sprite);
           if (at) placed.push(at);
         }
-        if (!live || !svg.current) return;
+        if (!live) return;
         // Frame the cloud by what was placed and let it grow to fill the space (up to 1.7 times), so a wide card
         // is not left mostly empty.
         const b = layout.bounds(), m = 8;
         const bw = b ? b[1].x - b[0].x + 2 * m : width, bh = b ? b[1].y - b[0].y + 2 * m : height;
         const scale = Math.min(width / bw, height / bh, 1.7);
-        const root = d3.select(svg.current).attr('viewBox', b ? `${b[0].x - m} ${b[0].y - m} ${bw} ${bh}` : `${-width / 2} ${-height / 2} ${width} ${height}`);
-        setDrawnH(Math.round(bh * scale));
-        root.selectAll('text').data(placed, (d) => d.datum.text).join('text')
-          .attr('text-anchor', 'middle')
-          .attr('font-size', (d) => d.size)
-          .attr('font-weight', 700)
-          .attr('transform', (d) => `translate(${d.x},${d.y}) rotate(${d.rotate})`)
-          .style('font-family', family)
-          .style('fill', (d) => (d.datum.rank < 5 ? 'var(--accent-text)' : d.datum.rank < 20 ? 'var(--text)' : 'var(--muted)'))
-          .text((d) => d.datum.text)
-          .each(function title(d) { d3.select(this).selectAll('title').data([d.datum.title || d.datum.text]).join('title').text((x) => x); });
-        setShown(placed.length); setState('ready');
+        setCloud({ words: placed, view: b ? `${b[0].x - m} ${b[0].y - m} ${bw} ${bh}` : `${-width / 2} ${-height / 2} ${width} ${height}`, h: Math.round(bh * scale), family });
+        setState('ready');
       } catch { if (live) setState('failed'); }
     })();
     return () => { live = false; };
   }, [sig]);
   return html`<div ref=${box} style="min-width: 0; font-family: var(--font-d)">
-    <svg ref=${svg} role="img" aria-label=${label} style=${`display: ${state === 'ready' ? 'block' : 'none'}; width: 100%; height: ${drawnH}px`}></svg>
-    ${state === 'ready' ? (shown < words.length ? html`<p style="margin: 4px 0 0; font-size: 11px; color: var(--label)">${shown} of ${words.length} words fit; the rest are the least common.</p>` : null) : fallback}
+    ${state === 'ready' ? html`<svg role="img" aria-label=${label} viewBox=${cloud.view} style=${`display: block; width: 100%; height: ${cloud.h}px`}>
+      ${cloud.words.map((w) => html`<text key=${w.datum.text} text-anchor="middle" font-size=${w.size} font-weight="700" transform=${`translate(${w.x},${w.y}) rotate(${w.rotate})`}
+        style=${`font-family: ${cloud.family}; fill: var(--${w.datum.rank < 5 ? 'accent-text' : w.datum.rank < 20 ? 'text' : 'muted'})`}>${w.datum.text}<title>${w.datum.title || w.datum.text}</title></text>`)}
+    </svg>` : null}
+    ${state === 'ready' ? (cloud.words.length < words.length ? html`<p style="margin: 4px 0 0; font-size: 11px; color: var(--label)">${cloud.words.length} of ${words.length} words fit; the rest are the least common.</p>` : null) : fallback}
   </div>`;
 }

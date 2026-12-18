@@ -130,14 +130,14 @@ export function PrintReport() {
     addEventListener('beforeunload', () => { document.title = was; }, { once: true });
   }, [data]);
   if (error) return html`<p style="padding: 24px">Couldn't load the report: ${error.message}</p>`;
-  if (!data) return html`<p style="padding: 24px">Loading…</p>`;
+  if (!data) return html`<${Loading} label="Loading the report" />`;
   return html`<div class="deck-print">${auto ? html`<div class="no-print sheet-bar" style="margin: 16px"><span>Choose "Save as PDF" in the print window. The page size is set for you.</span><button type="button" class="btn" onClick=${() => window.print()}>Print again</button></div>` : null}
     ${data.slides.map((s) => html`<${Page} s=${s} ctx=${data} width=${W * PX} />`)}</div>`;
 }
 
 // ---- Setup: the brand look of reports
 // Trim a logo's plain margin, turn its white background clear, and read its main colour. Runs in the browser.
-export async function readLogo(src) {
+async function readLogo(src) {
   const img = await new Promise((ok, no) => { const i = new Image(); i.onload = () => ok(i); i.onerror = () => no(new Error('That file could not be read as a picture')); i.src = src; });
   const k = Math.min(1, 900 / Math.max(img.naturalWidth, img.naturalHeight)), w = Math.max(1, Math.round(img.naturalWidth * k)), h = Math.max(1, Math.round(img.naturalHeight * k));
   const cv = document.createElement('canvas'); cv.width = w; cv.height = h; const g = cv.getContext('2d', { willReadFrequently: true }); g.drawImage(img, 0, 0, w, h);

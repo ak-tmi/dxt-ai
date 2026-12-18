@@ -63,7 +63,7 @@ function Turn({ r, report, tz, canUndo, undo, busy, reload, ...looks }) {
 }
 
 // page: { id, no, label } of the page on screen. onChange(pageId) is called after a change, when the report must load again.
-export function ReportAgent({ report, page = null, look, onChange, onHide }) {
+function ReportAgent({ report, page = null, look, onChange, onHide }) {
   const { tz, status, notify } = useApp();
   const log = useData(`/api/reports/${report.id}/revisions`);
   const [text, setText] = useState(''), [run, setRun] = useState(null), [error, setError] = useState(null);

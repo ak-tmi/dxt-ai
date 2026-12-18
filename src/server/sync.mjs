@@ -137,6 +137,8 @@ export function createSync({ dxt, store, log, getCampaignIds, onNew, isPaused, p
   }
 
   return {
+    // How many days of posts each run keeps; older ones are removed at the end of the run.
+    keepDays: retentionDays,
     // Ask for data back to `fromTs` (unix seconds). Starts a background run if needed; never blocks the request.
     ensure(fromTs) {
       const covered = kv.coveredFrom;
@@ -150,6 +152,18 @@ export function createSync({ dxt, store, log, getCampaignIds, onNew, isPaused, p
     cancel() { if (kv.coveredFrom === null) return false; kv.stopped = true; wantFrom = null; return true; },
     resume() { kv.stopped = false; },
     run: kick, // await a run (tests, setup)
+    // "Sync now" (the sync button in the header): fetch the newest mentions straight away instead of waiting for the
+    // next minute's check. Waits for a run already going, and then fetches once more only if that run did not just
+    // check. A second click within `forceGapMs` only reports, so repeated clicks do not hammer DXT360.
+    async force(forceGapMs = 15_000) {
+      if (running) await running;
+      if (isPaused?.()) return { added: 0, paused: true, error: null };
+      if (now() - kv.lastHead < forceGapMs && !lastError) return { added: 0, recent: true, error: null };
+      const before = store.mentionCount();
+      kv.lastHead = 0;
+      await kick();
+      return { added: Math.max(0, store.mentionCount() - before), error: lastError };
+    },
     // After a campaign is restored: collect what was skipped since `sinceTs` (unix seconds), in the background.
     refill(sinceTs) { fillFrom = fillFrom === null ? sinceTs : Math.min(fillFrom, sinceTs); kick(); },
     status(fromTs) {
