@@ -11,7 +11,9 @@ const run = promisify(execFile);
 const SERVICE = 'dxt360-ai';
 export const SECRET_KEYS = ['DXT360_USERNAME', 'DXT360_PASSWORD', 'DXT360_API_KEY', 'OPENROUTER_API_KEY',
   // Optional: live comment lookup on YouTube, TikTok and Instagram, Facebook (comments.mjs).
-  'YOUTUBE_API_KEY', 'TIKHUB_API_KEY', 'APIFY_API_KEY'];
+  'YOUTUBE_API_KEY', 'TIKHUB_API_KEY', 'APIFY_API_KEY',
+  // Optional: Sign in with Google (google.mjs); its client ID is not secret and is read from GOOGLE_CLIENT_ID.
+  'GOOGLE_CLIENT_SECRET'];
 const NAME_RE = /^[A-Z0-9_]+$/;
 
 export const hasKeychain = () => process.platform === 'darwin';

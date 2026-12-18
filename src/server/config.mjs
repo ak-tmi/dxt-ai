@@ -1,4 +1,5 @@
 // Non-secret settings: environment first, then data/settings.json (written by `npm run setup`), then defaults.
+import { domainsFrom } from './google.mjs';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -59,6 +60,13 @@ export function loadConfig(env = process.env) {
     adminUser: env.ADMIN_USER || 'admin',
     adminPassword: env.ADMIN_PASSWORD || '',
     loginPreview: env.LOGIN_PREVIEW === '1' && Boolean(env.LOGIN_PASSWORD),
+    // Sign in with Google (google.mjs): on when GOOGLE_CLIENT_ID and the GOOGLE_CLIENT_SECRET secret are set. Only
+    // Google Workspace accounts of these domains get in; GOOGLE_ADMINS (emails) get the admin role, everyone else
+    // the user role. PUBLIC_URL fixes the address Google returns to (else it follows the request's host).
+    googleClientId: String(env.GOOGLE_CLIENT_ID || '').trim(),
+    googleDomains: domainsFrom(env.GOOGLE_ALLOWED_DOMAINS ?? 'dataxet.com,sonar.id'),
+    googleAdmins: String(env.GOOGLE_ADMINS || '').split(',').map((s) => s.trim().toLowerCase()).filter((s) => s.includes('@')),
+    publicUrl: String(env.PUBLIC_URL || env.RENDER_EXTERNAL_URL || '').trim(),
     sessionDays: int(env.SESSION_DAYS, 7, 1, 90),
     cacheTtlMs: int(env.CACHE_TTL_SECONDS, 120, 10, 3600) * 1000,
     retentionDays: 30,

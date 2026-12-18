@@ -398,6 +398,9 @@ article.row,article.glass.card{content-visibility:auto;contain-intrinsic-size:au
 .login-go:hover:not(:disabled){transform:translateY(-1px);box-shadow:0 12px 28px -12px var(--cta)}.login-go:active:not(:disabled){transform:none}
 .login-go .spinner{width:16px;height:16px}
 .login-error{margin:0;padding:10px 14px;border-radius:12px;background:var(--neg-soft);font-size:13px;font-weight:600;line-height:1.45;color:var(--neg-text)}.login form .login-error{animation:nudge .35s ease-out}
+.login-google{height:50px;justify-content:center;gap:12px;font-size:15px;font-weight:700;text-decoration:none;background:#fff;color:#1f1f1f;border:1px solid #dadce0}.login-google:hover{background:#f6f8fc;color:#1f1f1f}.login-google svg{flex:none}
+.login-google-note{margin:-8px 0 0;text-align:center;font-size:12.5px;color:var(--muted)}
+.login-or{display:flex;align-items:center;gap:12px;font-size:12px;color:var(--muted)}.login-or::before,.login-or::after{content:"";flex:1;border-top:1px solid var(--border)}
 .login-preview{display:flex;align-items:center;gap:12px;padding-top:18px;border-top:1px solid var(--border);font-size:13px;line-height:1.55;color:var(--muted)}.login-preview>div{flex:1;min-width:0}.login-preview b{color:var(--text)}
 .login code{font-variant-ligatures:none;white-space:nowrap;color:var(--text)}
 .orbit{position:relative;width:min(100%,56vh,540px);aspect-ratio:1;flex:none;animation:settle 1.1s cubic-bezier(.2,.7,.2,1) both}

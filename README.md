@@ -423,6 +423,26 @@ in the environment. Locally that is `.env.local` in the project folder (not in g
   `COOKIE_SECURE=1`), lasts `SESSION_DAYS` (7), and nothing is stored per session. Every `/api` route needs it
   except the three sign-in routes and the key-authenticated public API and AI connector. Sign-in tries are limited
   to 10 a minute per address, and a wrong username and a wrong password get the same message.
+- **Sign in with Google** (`src/server/google.mjs`). For Google Workspace accounts of `GOOGLE_ALLOWED_DOMAINS`
+  (default `dataxet.com,sonar.id`; both domains' mail runs on Google Workspace). On when `GOOGLE_CLIENT_ID` and the
+  secret `GOOGLE_CLIENT_SECRET` are set; the login page then shows "Sign in with Google" above the username form.
+  - **Setting it up.** Google Cloud Console → APIs & Services → OAuth consent screen: user type **Internal** if the
+    project belongs to one of the Workspaces (only that Workspace's accounts can then use it), else External. Then
+    Credentials → Create OAuth client ID → Web application, with these Authorized redirect URIs:
+    `http://localhost:5360/api/auth/google/callback` and `https://dxt360-ai.onrender.com/api/auth/google/callback`.
+    Put the client ID and secret in `.env.local` (or the secret in the Keychain) locally, and in the Render service's
+    environment. `PUBLIC_URL` fixes the app's address if it is reached under another name.
+  - **What is checked.** OpenID Connect with PKCE, a one-time state and nonce in a signed 10-minute cookie, and the
+    code exchanged with Google directly. The ID token must be for this app, current, with a verified email, and
+    carry Google's Workspace domain (`hd`) on the list, with the email in that domain: a personal Google account
+    is refused even when its address is on an allowed domain, and so is any other Workspace.
+  - **Who they are in the app.** The email address is the user name (shown in the header and on "created by"
+    credits). Everyone gets the user role; emails in `GOOGLE_ADMINS` get the admin role. The session cookie is the
+    same as above; it ends when its domain leaves the list or Google sign-in is switched off.
+  - **On Render.** Google's return to `/api/auth/google/callback` is the one address answered without the access
+    key: it comes from Google as a cross-site navigation, which never carries the key's Strict cookie, and it signs
+    nobody in without the state cookie that the start (behind the key) set. The access key is still needed to open
+    the app before and after.
 - **What it is not.** Two shared accounts, no sign-up and no password change in the app: a gate, not user management.
   A changed password does not end sessions already open; they run out after `SESSION_DAYS`. The QC scripts sign in by themselves (`scripts/qc-session.mjs`).
 

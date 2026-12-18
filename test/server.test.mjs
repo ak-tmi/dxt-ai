@@ -959,7 +959,7 @@ test('account name: a setting shown in the header; the data service gives only a
 
 test('sign-in: the app\'s API needs a session; the default user is shown only with LOGIN_PREVIEW', async () => {
   // The shared test server runs with sign-in off: everything is open and the session says so.
-  assert.deepEqual((await get('/api/session')).j, { loginEnabled: false, authenticated: true, user: null, role: 'admin', held: false, ready: true, accountName: '', preview: null });
+  assert.deepEqual((await get('/api/session')).j, { loginEnabled: false, authenticated: true, user: null, role: 'admin', held: false, ready: true, google: null, accountName: '', preview: null });
   const { createServer } = await import('../src/server/index.mjs');
   const mk = async (p, extra) => { const a = await createServer({ env: { PORT: String(p), SYNC_PAGE_DELAY_MS: '0', TAG_ENABLED: '0', DXT360_BASE_URL: `http://127.0.0.1:${port + 1}`, OPENROUTER_BASE_URL: `http://127.0.0.1:${port + 1}/openrouter`, ...extra },
     secrets: { values: SECRET, sources: { DXT360_USERNAME: 'env', DXT360_PASSWORD: 'env', DXT360_API_KEY: 'env', OPENROUTER_API_KEY: 'env' } }, storeFile: ':memory:' });
@@ -1042,6 +1042,43 @@ test('hosted: health check is always answered; the host name from the platform i
     assert.equal(raw.status, 200); assert.match(raw.cookie, /^dxo=.*HttpOnly; SameSite=Strict/);
     assert.equal((await req(`/?key=${encodeURIComponent(token)}`, 'demo-app.onrender.com')).status, 200);
     assert.equal((await req('/api/status', 'demo-app.onrender.com', { Cookie: raw.cookie.split(';')[0] })).status, 200);
+  } finally { await a.close(); }
+});
+
+test('hosted: Sign in with Google is offered, starts behind the access key, and Google\'s return is let through', async () => {
+  const { createServer } = await import('../src/server/index.mjs');
+  const p = port + 6, token = 'key-0123456789abcdef', host = 'demo-app.onrender.com';
+  const a = await createServer({ env: { PORT: String(p), HOST: '0.0.0.0', APP_ACCESS_TOKEN: token, RENDER_EXTERNAL_HOSTNAME: 'Demo-App.onrender.com', RENDER_EXTERNAL_URL: 'https://demo-app.onrender.com',
+    LOGIN_USER: 'demo', LOGIN_PASSWORD: 'a-long-test-passphrase', GOOGLE_CLIENT_ID: 'cid-1.apps.googleusercontent.com', SYNC_PAGE_DELAY_MS: '0', TAG_ENABLED: '0',
+    DXT360_BASE_URL: `http://127.0.0.1:${port + 1}`, OPENROUTER_BASE_URL: `http://127.0.0.1:${port + 1}/openrouter` },
+    secrets: { values: { ...SECRET, GOOGLE_CLIENT_SECRET: 'gsec-SHOULD-NEVER-LEAK-12' }, sources: { DXT360_USERNAME: 'env', DXT360_PASSWORD: 'env', DXT360_API_KEY: 'env', OPENROUTER_API_KEY: 'env' } }, storeFile: ':memory:' });
+  await new Promise((r) => a.server.listen(p, '127.0.0.1', r));
+  const req = (path, headers = {}) => new Promise((resolve, reject) => {
+    http.get({ host: '127.0.0.1', port: p, path, headers: { Host: host, ...headers } }, (res) => { let body = ''; res.on('data', (c) => { body += c; }); res.on('end', () => resolve({ status: res.statusCode, body, headers: res.headers })); }).on('error', reject);
+  });
+  const key = { Cookie: `dxo=${token}` };
+  try {
+    const s = await req('/api/session', key);
+    assert.equal(s.status, 200); assert.deepEqual(JSON.parse(s.body).google, { domains: ['dataxet.com', 'sonar.id'] });
+    // The start needs the access key like every other page, and goes to Google with this server's own return address.
+    assert.equal((await req('/api/auth/google')).status, 401);
+    const st = await req('/api/auth/google', key);
+    assert.equal(st.status, 302);
+    const to = new URL(st.headers.location);
+    assert.equal(to.host, 'accounts.google.com');
+    assert.equal(to.searchParams.get('redirect_uri'), 'https://demo-app.onrender.com/api/auth/google/callback');
+    assert.match(st.headers['set-cookie'][0], /^dxg=.*SameSite=Lax; Path=\/api\/auth\/google/);
+    // Google's return arrives without the (Strict) key cookie: it is answered, and without a valid state it signs
+    // nobody in. The page refreshes to the app (a same-site navigation) with a short reason code.
+    const back = await req('/api/auth/google/callback?code=x&state=y');
+    assert.equal(back.status, 200);
+    assert.match(back.body, /http-equiv="refresh" content="0;url=\/\?google=expired"/);
+    assert.ok(!(back.headers['set-cookie'] || []).some((c) => c.startsWith('dxs=') && !c.startsWith('dxs=;')), 'no session');
+    assert.equal((await req('/api/auth/google/callback?error=access_denied')).body.includes('google=cancelled'), true);
+    // Only that exact path skips the key; the rest of the app still needs the key and a session.
+    assert.equal((await req('/api/auth/google/callbackx')).status, 401);
+    assert.equal((await req('/api/status', key)).status, 401);
+    for (const r of [s, st, back]) assert.ok(!JSON.stringify(r).includes('gsec-SHOULD-NEVER-LEAK'), 'the client secret never leaves the server');
   } finally { await a.close(); }
 });
 

@@ -26,6 +26,7 @@ import { createUploads } from './uploads.mjs';
 import { createDecks } from './deck/index.mjs';
 import { createAccounts } from './accounts.mjs';
 import { createSessions } from './session.mjs';
+import { createGoogle } from './google.mjs';
 import { createModels } from './models.mjs';
 import { HttpError, sendJson, securityHeaders, cspHeader, createRateLimiter, sameOrigin, safeEqual, parseCookies } from './http.mjs';
 
@@ -97,7 +98,9 @@ export async function createServer({ env = appEnv(ROOT), secrets: injected, stor
     const video = createVideo({ store, ai, config, log });
     const videoDl = createVideoDownloads({ config, log });
     const videoNews = createVideoNews({ store, video, ai, config, log, visible: shown, campaigns: () => shared.campaigns(), langName: (l) => LANGS[l] || 'English' });
-    const sessions = createSessions({ store, config, env });
+    const googleOn = Boolean(config.loginEnabled && config.googleClientId && secrets.GOOGLE_CLIENT_SECRET && config.googleDomains.length);
+    const sessions = createSessions({ store, config, env, google: googleOn });
+    const google = googleOn ? createGoogle({ config, clientSecret: secrets.GOOGLE_CLIENT_SECRET, mac: sessions.mac, env }) : null;
     const accounts = createAccounts({ store, ai, config, log, tagger, brands: () => shared.campaigns() });
     const lemon8 = createLemon8({ store, config, log, campaigns: () => shared.campaigns(), classify: (posts) => tagger.sentiment(posts),
       onNew: (ms) => { tagger.kick(); checks.kick(); return hooks.onNewMentions(ms, notExcluded); } });
@@ -110,7 +113,7 @@ export async function createServer({ env = appEnv(ROOT), secrets: injected, stor
     const uploads = createUploads({ store, config, secrets, lemon8, log, keepDays: sync.keepDays, campaigns: () => shared.campaigns(),
       onNew: (ms) => { tagger.kick(); checks.kick(); return hooks.onNewMentions(ms, notExcluded); } });
     const decks = createDecks({ store, ai, config, log });
-    const api = createApi({ models, checks, decks, config, dxt, ai, store, cache, sync, log, hooks, gate, tagger, video, videoDl, videoNews, lemon8, engage, accounts, sessions, shared, uploads, connection: { secrets, sources, held, changeKey, reset } });
+    const api = createApi({ models, checks, decks, config, dxt, ai, store, cache, sync, log, hooks, gate, tagger, video, videoDl, videoNews, lemon8, engage, accounts, sessions, google, shared, uploads, connection: { secrets, sources, held, changeKey, reset } });
     if (!held) { lemon8.schedule(); engage.schedule(); }
     return { store, sync, hooks, tagger, checks, video, videoNews, lemon8, engage, accounts, sessions, uploads, api, held };
   }
@@ -166,6 +169,9 @@ export async function createServer({ env = appEnv(ROOT), secrets: injected, stor
     if (!config.accessToken) return true;
     // The public API and the AI connector authenticate with an API key of their own (checked in the route).
     if (url.pathname.startsWith('/api/v1/') || url.pathname === '/api/mcp') return true;
+    // Google's redirect back is a cross-site navigation, so it never carries the (Strict) access-key cookie. It is safe
+    // to let it through: it only works with the state cookie that /api/auth/google, behind the key, set.
+    if (url.pathname === '/api/auth/google/callback') return true;
     const cookies = parseCookies(req);
     if (cookies.dxo && safeEqual(cookies.dxo, config.accessToken)) return true;
     // A generated key can contain "+", which a browser's address bar sends as a space unless it is encoded.
@@ -179,7 +185,7 @@ export async function createServer({ env = appEnv(ROOT), secrets: injected, stor
 
   // The app's own API needs a signed-in session. Open without one: the three sign-in routes, and the public API
   // and AI connector, which check their own API keys. Pages and scripts are public (the login page is one of them).
-  const OPEN = new Set(['/api/session', '/api/login', '/api/logout']);
+  const OPEN = new Set(['/api/session', '/api/login', '/api/logout', '/api/auth/google', '/api/auth/google/callback']);
   const WHILE_HELD = new Set([...OPEN, '/api/connection', '/api/connection/key', '/api/connection/reset']);
   const signedIn = (req, url) => !cur.sessions.enabled || !url.pathname.startsWith('/api/') || OPEN.has(url.pathname) || url.pathname.startsWith('/api/v1/') || url.pathname === '/api/mcp'
     || Boolean(cur.sessions.verify(parseCookies(req)[cur.sessions.cookieName]));

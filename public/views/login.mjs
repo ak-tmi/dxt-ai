@@ -1,6 +1,7 @@
 // Sign-in page: a slow picture of what the product does (posts from every channel circling the brand) beside the form.
 // All movement is CSS (styles.css, "Sign-in"), only moves and fades, and stops for people who ask for less motion.
 // With LOGIN_PREVIEW=1 the page shows the default user (and can fill it in), so a reviewer can get in.
+// With Google sign-in set up, "Sign in with Google" comes first; a refused Google sign-in comes back as ?google=<code>.
 import { html, api, pref, useState, useEffect } from '../lib.mjs';
 
 const ic = (d, size = 20) => html`<svg aria-hidden="true" width=${size} height=${size} viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">${d}</svg>`;
@@ -20,6 +21,17 @@ const RINGS = [
 // Cities that light up on the map behind the orbit, in the units of sea-map.svg (500 × 405): Yangon, Bangkok, Hanoi,
 // Ho Chi Minh City, Kuala Lumpur, Singapore, Jakarta, Manila.
 const CITIES = [[47, 122], [90, 152], [143, 80], [151, 182], [102, 259], [123, 276], [153, 352], [295, 144]];
+// Google's own "G", as its sign-in button guidelines ask.
+const GLOGO = html`<svg aria-hidden="true" width="18" height="18" viewBox="0 0 48 48"><path fill="#EA4335" d="M24 9.5c3.54 0 6.71 1.22 9.21 3.6l6.85-6.85C35.9 2.38 30.47 0 24 0 14.62 0 6.51 5.38 2.56 13.22l7.98 6.19C12.43 13.72 17.74 9.5 24 9.5z"/><path fill="#4285F4" d="M46.98 24.55c0-1.57-.15-3.09-.38-4.55H24v9.02h12.94c-.58 2.96-2.26 5.48-4.78 7.18l7.73 6c4.51-4.18 7.09-10.36 7.09-17.65z"/><path fill="#FBBC05" d="M10.53 28.59c-.48-1.45-.76-2.99-.76-4.59s.27-3.14.76-4.59l-7.98-6.19C.92 16.46 0 20.12 0 24c0 3.88.92 7.54 2.56 10.78l7.97-6.19z"/><path fill="#34A853" d="M24 48c6.48 0 11.93-2.13 15.89-5.81l-7.73-6c-2.15 1.45-4.92 2.3-8.16 2.3-6.26 0-11.57-4.22-13.47-9.91l-7.98 6.19C6.51 42.62 14.62 48 24 48z"/></svg>`;
+const GOOGLE_ERR = {
+  cancelled: 'Google sign-in was cancelled.',
+  domain: (d) => `That Google account cannot sign in here. Use your work account on ${d}.`,
+  expired: 'The Google sign-in took too long or was started in another tab. Try again.',
+  failed: 'Google sign-in did not work. Try again.',
+  busy: 'Too many tries. Wait a minute and try again.',
+};
+const orList = (a) => (a.length < 2 ? a.join('') : `${a.slice(0, -1).join(', ')} or ${a[a.length - 1]}`);
+
 function Orbit() {
   return html`<div class="orbit" aria-hidden="true">
     <div class="sea"><div class="sea-dots"></div>${CITIES.map(([x, y], i) => html`<i class="sea-city" style=${`left: ${x / 5}%; top: ${y / 4.05}%; --at: ${i * 1.1}s`}></i>`)}</div>
@@ -34,6 +46,15 @@ function Orbit() {
 export function Login({ session, onSignedIn }) {
   const [username, setUsername] = useState(''), [password, setPassword] = useState('');
   const [busy, setBusy] = useState(false), [error, setError] = useState(null), [seen, setSeen] = useState(false);
+  const g = session.google;
+  // A refused Google sign-in: show why once, and take the code out of the address.
+  useEffect(() => {
+    const code = new URLSearchParams(location.search).get('google');
+    if (!code) return;
+    history.replaceState(null, '', location.pathname);
+    const m = GOOGLE_ERR[code] || GOOGLE_ERR.failed;
+    setError({ text: typeof m === 'function' ? m(orList(g?.domains || [])) : m, at: Date.now() });
+  }, []);
   // The theme chosen in the app also applies here (the app itself is not running yet).
   useEffect(() => { document.body.className = 'dx' + (pref.get('theme', 'dark') === 'light' ? ' light' : ''); }, []);
   const p = session.preview;
@@ -53,12 +74,16 @@ export function Login({ session, onSignedIn }) {
       <div class="login-box">
         <img class="login-logo" src="/dxt360-logo.svg" alt="DXT360" />
         <div><h1 id="login-h">Sign in</h1>${session.accountName ? html`<p class="login-account">to ${session.accountName}</p>` : null}</div>
+        ${g ? html`<a class="btn login-google" href="/api/auth/google" onClick=${() => setBusy(true)}>${GLOGO}<span>Sign in with Google</span></a>
+          <p class="login-google-note">Work accounts on ${orList(g.domains)}</p>
+          ${error && !username ? html`<p role="alert" class="login-error" key=${error.at}>${error.text}</p>` : null}
+          <div class="login-or"><span>or with a username</span></div>` : null}
         ${session.ready === false ? html`<p role="alert" class="login-error">No account is set up yet. Add LOGIN_USER and LOGIN_PASSWORD to .env.local on the server, then restart the app.</p>` : html`
         <form onSubmit=${submit} aria-labelledby="login-h">
           <label>Username<input name="username" autocomplete="username" autocapitalize="none" spellcheck="false" required autofocus value=${username} onInput=${(e) => setUsername(e.currentTarget.value)} /></label>
           <label>Password<span class="login-pass"><input name="password" type=${seen ? 'text' : 'password'} autocomplete="current-password" required value=${password} onInput=${(e) => setPassword(e.currentTarget.value)} />
             <button type="button" aria-label=${seen ? 'Hide password' : 'Show password'} aria-pressed=${seen} onClick=${() => setSeen(!seen)}>${ic(seen ? G.eyeOff : G.eye, 18)}</button></span></label>
-          ${error ? html`<p role="alert" class="login-error" key=${error.at}>${error.text}</p>` : null}
+          ${error && (!g || username) ? html`<p role="alert" class="login-error" key=${error.at}>${error.text}</p>` : null}
           <button class="btn btn-cta login-go" disabled=${busy}>${busy ? html`<span class="spinner" aria-hidden="true"></span>Signing in…` : 'Sign in'}</button>
         </form>`}
         ${p ? html`<section class="login-preview" aria-label="Preview access">

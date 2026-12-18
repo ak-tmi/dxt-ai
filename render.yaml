@@ -131,6 +131,17 @@ services:
         sync: false
       - key: ADMIN_PASSWORD
         sync: false
+      # Sign in with Google, for Google Workspace accounts of these domains only. On
+      # when both the client ID and secret are set (Google Cloud Console → APIs &
+      # Services → Credentials → OAuth client ID, type "Web application", with
+      # https://<this service's host>/api/auth/google/callback as its redirect URI).
+      # GOOGLE_ADMINS: emails that get the admin role; everyone else is a user.
+      - key: GOOGLE_ALLOWED_DOMAINS
+        value: dataxet.com,sonar.id
+      - key: GOOGLE_CLIENT_ID
+        sync: false
+      - key: GOOGLE_CLIENT_SECRET
+        sync: false
 
       # Name shown in the header (the DXT360 data API gives only a client number).
       - key: ACCOUNT_NAME

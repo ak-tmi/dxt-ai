@@ -49,7 +49,7 @@ const v = {
   },
 };
 
-export function createApi({ models, checks, decks, config, dxt, ai, store, cache, sync, log, hooks, gate, tagger, video, videoDl, videoNews, lemon8, engage, accounts, sessions, shared, uploads, connection }) {
+export function createApi({ models, checks, decks, config, dxt, ai, store, cache, sync, log, hooks, gate, tagger, video, videoDl, videoNews, lemon8, engage, accounts, sessions, google, shared, uploads, connection }) {
   const r = createRouter();
   const isAdmin = (req) => !sessions?.enabled || sessions.role(sessions.verify(parseCookies(req)[sessions.cookieName])) === 'admin';
   registerConnection(r, { store, ...connection, isAdmin });
@@ -223,6 +223,8 @@ export function createApi({ models, checks, decks, config, dxt, ai, store, cache
       role: !sessions?.enabled || user ? (sessions?.role(user) ?? 'admin') : null,
       // Signed in, but the DXT360 key is not the one the stored data came from: the page asks what to do.
       held: Boolean(connection.held && (user || !sessions?.enabled)), ready: !sessions?.enabled || sessions.ready,
+      // Sign in with Google is on: the login page shows its button and which domains it takes.
+      google: google?.enabled ? { domains: google.domains } : null,
       accountName: store.kvGet('accountName') ?? config.accountName,
       // Only with LOGIN_PREVIEW=1: the login page shows the default user so a reviewer can get in. Never the admin.
       preview: sessions?.enabled && config.loginPreview ? { username: config.loginUser, password: config.loginPassword } : null });
@@ -237,6 +239,28 @@ export function createApi({ models, checks, decks, config, dxt, ai, store, cache
     if (!sessions.check(username, password)) throw new HttpError(401, 'That username or password is not right');
     res.setHeader('Set-Cookie', sessions.issue(username));
     sendJson(res, 200, { authenticated: true, user: username });
+  });
+  // Sign in with Google (google.mjs): off unless GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET are set.
+  const back = (res, setCookies, to) => {
+    res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store', 'Set-Cookie': setCookies });
+    res.end(`<!doctype html><meta charset="utf-8"><meta http-equiv="refresh" content="0;url=${to}"><title>Signing in…</title><p>Signing in… <a href="${to}">Continue</a></p>`);
+  };
+  r.get('/api/auth/google', async (req, res) => {
+    if (!google?.enabled) throw new HttpError(404, 'Sign in with Google is not set up');
+    const lim = loginLimit(req.socket.remoteAddress || 'unknown');
+    if (!lim.ok) { res.setHeader('Retry-After', String(lim.retryAfter)); throw new HttpError(429, 'Too many sign-in tries; wait a minute'); }
+    const { location, setCookie } = google.start(req);
+    res.writeHead(302, { Location: location, 'Set-Cookie': setCookie, 'Cache-Control': 'no-store' });
+    res.end();
+  });
+  r.get('/api/auth/google/callback', async (req, res, { query }) => {
+    if (!google?.enabled) throw new HttpError(404, 'Sign in with Google is not set up');
+    const lim = loginLimit(req.socket.remoteAddress || 'unknown');
+    if (!lim.ok) return back(res, [google.clear()], '/?google=busy');
+    const out = await google.finish(req, query, parseCookies(req)[google.cookieName]);
+    if (out.error) { log?.warn?.(`Google sign-in refused (${out.error})`); return back(res, [google.clear()], `/?google=${out.error}`); }
+    log?.info?.(`Google sign-in: ${out.email}`);
+    back(res, [google.clear(), sessions.issue(out.email)], '/');
   });
   r.post('/api/logout', async (req, res) => {
     await readJson(req);

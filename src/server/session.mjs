@@ -8,13 +8,15 @@
 // random secret created on first run and kept in the local database) is what makes it trustworthy. It is
 // HttpOnly and SameSite=Strict, so page scripts cannot read it and other sites cannot send it.
 // The public API and the AI connector are not affected: they authenticate with their own API keys.
+// With Google sign-in on (google.mjs), the user can also be a Google Workspace email on an allowed domain; such a
+// session ends as soon as its domain leaves GOOGLE_ALLOWED_DOMAINS or Google sign-in is switched off.
 import crypto from 'node:crypto';
 
 const COOKIE = 'dxs';
 const sha = (s) => crypto.createHash('sha256').update(String(s)).digest();
 const b64 = (s) => Buffer.from(String(s), 'utf8').toString('base64url');
 
-export function createSessions({ store, config, env = {}, now = () => Date.now() }) {
+export function createSessions({ store, config, env = {}, now = () => Date.now(), google = false }) {
   const enabled = Boolean(config.loginEnabled);
   const ttlMs = config.sessionDays * 86_400_000;
   const secret = () => {
@@ -27,12 +29,18 @@ export function createSessions({ store, config, env = {}, now = () => Date.now()
 
   const admin = config.adminPassword ? config.adminUser : null;
   // An account with no password does not exist. Two accounts with one name would share a role, so the admin's counts.
+  const domains = google ? (config.googleDomains || []) : [];
+  const googleUser = (u) => { const at = u.lastIndexOf('@'); return at > 0 && u === u.toLowerCase() && domains.includes(u.slice(at + 1)); };
+  const googleAdmins = new Set(config.googleAdmins || []);
   const accounts = [[config.adminUser, config.adminPassword], [config.loginUser, config.loginPassword]].filter(([u, p], i) => u && p && !(i === 1 && u === admin));
 
   return {
     enabled, cookieName: COOKIE,
-    ready: accounts.length > 0,
-    role: (user) => (!enabled || user === (admin ?? config.loginUser) ? 'admin' : 'user'),
+    ready: accounts.length > 0 || domains.length > 0,
+    google: domains.length > 0,
+    role: (user) => (!enabled || user === (admin ?? config.loginUser) || (googleUser(String(user || '')) && googleAdmins.has(user)) ? 'admin' : 'user'),
+    // Signs the Google sign-in's short-lived state cookie with the same secret.
+    mac: (body) => sign(body),
     // Both values are compared in constant time (as hashes, so their lengths do not leak either), and every account
     // is looked at, whichever one matches.
     check(user, password) {
@@ -56,7 +64,7 @@ export function createSessions({ store, config, env = {}, now = () => Date.now()
       if (!(Number(parts[1]) > now())) return null;
       let user = '';
       try { user = Buffer.from(parts[0], 'base64url').toString('utf8'); } catch { return null; }
-      return accounts.some(([u]) => u === user) ? user : null;
+      return accounts.some(([u]) => u === user) || googleUser(user) ? user : null;
     },
   };
 }
