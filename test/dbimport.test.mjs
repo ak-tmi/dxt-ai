@@ -26,5 +26,10 @@ test('database import: a copy waiting in import/ replaces the database at start;
     fs.writeFileSync(path.join(dir, 'import', 'app.db'), 'not a database');
     assert.equal(adoptImport(dir, quiet).used, false);
     assert.equal(count(path.join(dir, 'app.db')), 5);
+    // A copy cut short in the upload is refused by its size.
+    make(path.join(dir, 'whole.db'), 3000); const buf = fs.readFileSync(path.join(dir, 'whole.db'));
+    fs.writeFileSync(path.join(dir, 'import', 'app.db'), buf.subarray(0, buf.length - 4096));
+    assert.match(adoptImport(dir, quiet).reason, /not complete/);
+    assert.equal(count(path.join(dir, 'app.db')), 5);
   } finally { fs.rmSync(dir, { recursive: true, force: true }); }
 });
