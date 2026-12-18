@@ -123,7 +123,7 @@ export function startMock(port = 5361) {
       // number check has something to send back and then drop.
       // Story readout: a linked phrase that is in the text, one that is not (dropped), and one unsupported claim the
       // fact checker below flags, so the rewrite runs.
-      const said = (o, u = { prompt_tokens: 900, completion_tokens: 80 }) => json(200, { model: b.model, usage: u, choices: [{ message: { content: JSON.stringify(o) } }] });
+      const said = (o, u = { prompt_tokens: 900, completion_tokens: 80 }) => json(200, { model: b.model, usage: { ...u, cost: (u.prompt_tokens * 3 + u.completion_tokens * 15) / 1e6 }, choices: [{ message: { content: JSON.stringify(o) } }] });
       if (sys.includes('You brief a marketing or communications executive')) {
         const again = b.messages.some((m) => m.role === 'user' && String(m.content).includes('A fact check found'));
         return said({ headline: '[mock AI] The mock topic led the week', story: `People talked about the mock topic.${again ? '' : ' Every market loved it.'}`, why: 'It shapes how the brand is seen.', watch: ['Keep an eye on the mock topic.'],
@@ -232,7 +232,11 @@ export function startMock(port = 5361) {
         ] }));
         return json(200, { model: b.model, choices: [{ message: { content: JSON.stringify({ results }) }, finish_reason: 'stop' }], usage: { prompt_tokens: 100 * posts.length, completion_tokens: 30 * posts.length, cost: 0.0002 * posts.length } });
       }
-      const content = dash || (wantsJson
+      const homeStory = b.messages.some((m) => m.role === 'user' && String(m.content).includes('Brief a marketing or communications executive on this monitoring period'));
+      const content = dash || (homeStory
+        ? JSON.stringify({ headline: '[mock AI] The sample story of the week', story: '[mock AI] People talked about the sample launch. It drew 98,765 replies.', why: 'It shapes how the brand is seen.', watch: ['Keep an eye on the sample launch.'],
+          links: [{ text: 'the sample launch', terms: ['sample launch'], sentiment: 'any' }, { text: 'missing phrase', terms: ['x1'] }], issues: ['Sample issue one', 'Sample issue two', 'Sample issue three'], issueTerms: [['price cut', 'Sample "Brand"'], ['battery range test'], 'not a list'], questions: ['What next?'] })
+        : wantsJson
         ? JSON.stringify({ headline: '[mock AI] Sample headline from the local mock', summary: reply, issues: ['Sample issue one', 'Sample issue two', 'Sample issue three'], issueTerms: [['price cut', 'Sample "Brand"'], ['battery range test'], 'not a list'], questions: ['Which sample campaign grew fastest?', 'What drove the negative mentions?', 'Who are the top sample sources?'] })
         : `## Summary\n${reply}\n\n- Point one\n- Point two`);
       // Usage like OpenRouter's usage accounting: 1,200 prompt + 300 completion tokens at $3 / $15 per million.

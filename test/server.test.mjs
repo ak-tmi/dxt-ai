@@ -195,21 +195,23 @@ test('AI: summary, streamed chat and report go through the server only', async (
 });
 
 test('AI usage: each generation is logged with tokens and cost, counted down from the allowance', async () => {
-  // The AI test above made 4 generations that succeeded: a summary, a chat answer and two My Data reports
-  // (the two rejected report requests made no AI call). The mock charges 1,200 + 300 tokens and $0.0081 each.
+  // The AI test above made 5 generations that succeeded: a summary and its claim check, a chat answer and two My Data
+  // reports (the two rejected report requests made no AI call). The mock charges 1,200 + 300 tokens and $0.0081 each,
+  // and the claim check 700 + 20 tokens.
   const u = (await get('/api/usage')).j;
   assert.equal(u.budgetUsd, 10);
-  assert.equal(u.generations, 4);
-  assert.equal(u.tokens.prompt, 4800); assert.equal(u.tokens.completion, 1200); assert.equal(u.tokens.total, 6000);
-  assert.ok(Math.abs(u.spentUsd - 0.0324) < 1e-9, String(u.spentUsd));
-  assert.ok(Math.abs(u.remainingUsd - (10 - 0.0324)) < 1e-9);
+  assert.equal(u.generations, 5);
+  assert.equal(u.tokens.prompt, 5500); assert.equal(u.tokens.completion, 1220); assert.equal(u.tokens.total, 6720);
+  const spent = u.spentUsd;
+  assert.ok(Math.abs(spent - 0.0348) < 1e-9, String(spent));
+  assert.ok(Math.abs(u.remainingUsd - (10 - spent)) < 1e-9);
   assert.equal(u.estimated, 0, 'costs came from the provider');
   assert.deepEqual(u.byAction.map((x) => x.action).sort(), ['chat', 'mydata-report', 'summary']);
   assert.ok(Math.abs(u.byAction.reduce((a, x) => a + x.costUsd, 0) - u.spentUsd) < 1e-9, 'actions add up to the total');
   assert.equal(u.byAction.reduce((a, x) => a + x.generations, 0), u.generations);
   // A cached summary costs nothing.
   await post('/api/ai/summary', { range: 'today', lang: 'ID' });
-  assert.equal((await get('/api/usage')).j.generations, 4);
+  assert.equal((await get('/api/usage')).j.generations, 5);
   // Allowance: validated, saved; restart counts from zero again.
   assert.equal((await post('/api/usage/budget', { budgetUsd: 0.1 })).status, 400);
   assert.equal((await (await post('/api/usage/budget', { budgetUsd: 25 })).json()).budgetUsd, 25);
@@ -227,10 +229,10 @@ test('saved summaries: same settings reuse the stored summary at no cost; regene
   assert.equal(a.saved, false); assert.ok(a.basis.total >= 0);
   const b = await (await post('/api/ai/summary', { ...body, campaigns: [102, 101] })).json();
   assert.equal(b.saved, true, 'campaign order does not matter'); assert.equal(b.headline, a.headline);
-  assert.equal(await gens(), g0 + 1, 'the reuse made no AI call');
+  assert.equal(await gens(), g0 + 2, 'the reuse made no AI call (writing and the claim check: two)');
   assert.equal((await (await post('/api/ai/summary', { ...body, lang: 'ID' })).json()).saved, false, 'another language is another summary');
   const r = await (await post('/api/ai/summary', { ...body, refresh: true })).json();
-  assert.equal(r.saved, false); assert.equal(await gens(), g0 + 3);
+  assert.equal(r.saved, false); assert.equal(await gens(), g0 + 6);
   // My Data summary: same filters open the saved report; Regenerate makes a new one.
   const f = { template: 'mydata', range: '7d', filters: { channel: '3', sentiment: 'negative', q: '', scope: 'all' } };
   const r1 = await (await post('/api/reports', f)).json();
@@ -852,6 +854,16 @@ test('story readout: the claim check rewrites an unsupported statement; only lin
   assert.ok((await get('/api/usage')).j.spentUsd > n.spentUsd, 'writing, checking and rewriting count against the credits');
   const f = await (await post('/api/ai/readout', { spec, range: '7d', style: 'story', facts: true })).json();
   assert.ok(f.facts?.widgets && f.facts.previous_period, 'the facts alone, for checking, without an AI call');
+});
+
+test('Home summary: the story style, invented figures dropped, claims checked, links only to phrases in the text', async () => {
+  const r = await (await post('/api/ai/summary', { range: '7d', refresh: true })).json();
+  assert.equal(r.headline, '[mock AI] The sample story of the week');
+  assert.equal(r.story, '[mock AI] People talked about the sample launch.', 'the sentence with a figure not in the data is dropped');
+  assert.equal(r.text, r.story);
+  assert.deepEqual(r.links, [{ text: 'the sample launch', terms: ['sample launch'], sentiment: null }]);
+  assert.deepEqual(r.checked, { removed: 1, claims: 0 });
+  assert.ok(r.why && r.watch.length && r.issues.length && r.questions.length);
 });
 
 test('dashboard tabs: each person\'s order is kept; only tab addresses are accepted', async () => {

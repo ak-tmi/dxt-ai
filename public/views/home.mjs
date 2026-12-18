@@ -2,7 +2,7 @@
 import { html, useApp, useData, qs, api, fmtN, fmtCompact, useState, useEffect, useRef, useNarrow, summaryText } from '../lib.mjs';
 import { Loading, ErrorBox, Empty, DataNote } from '../components.mjs';
 import { FilterBar, DashTabs } from '../header.mjs';
-import { EventBox, DriverBox, usePrewritePoints } from './dashboards.mjs';
+import { EventBox, DriverBox, usePrewritePoints, linkedText } from './dashboards.mjs';
 
 const LOCALE = { EN: 'en-GB', ID: 'id-ID', MY: 'ms-MY', TH: 'th-TH' };
 const GREET = {
@@ -166,8 +166,12 @@ function SummaryCards({ campaignIds, range, o, ready }) {
         : s.loading ? html`<${Loading} label="Reading the mentions…" />`
         : s.error ? html`<${ErrorBox} error=${s.error} onRetry=${() => run()} />`
         : s.data ? html`
-          ${s.data.headline ? html`<h2 style="margin: 0; font-family: var(--font-d); font-weight: 800; font-size: 24px; letter-spacing: -0.025em; line-height: 1.25">${summaryText(s.data.headline)}</h2>` : null}
-          <p style="margin: 0; font-size: 15px; line-height: 1.65; white-space: pre-wrap">${summaryText(s.data.text)}</p>
+          ${(() => { const used = new Set(), L = s.data.links || [];
+            return html`
+            ${s.data.headline ? html`<h2 style="margin: 0; font-family: var(--font-d); font-weight: 800; font-size: 24px; letter-spacing: -0.025em; line-height: 1.25">${linkedText(s.data.headline, L, used)}</h2>` : null}
+            <p style="margin: 0; font-size: 15px; line-height: 1.65; white-space: pre-wrap">${linkedText(s.data.story || s.data.text, L, used)}</p>
+            ${s.data.why ? html`<p style="margin: 0; font-size: 15px; line-height: 1.65"><b>Why it matters.</b> ${linkedText(s.data.why, L, used)}</p>` : null}
+            ${s.data.watch?.length ? html`<div style="font-size: 15px; line-height: 1.65"><b>Worth watching</b><ul style="margin: 2px 0 0; padding-left: 18px">${s.data.watch.map((w) => html`<li>${linkedText(w, L, used)}</li>`)}</ul></div>` : null}`; })()}
           ${s.data.basis && s.data.basis.total !== o.total ? html`<p style="margin: 0; font-size: 12px; color: var(--muted)">Written from ${fmtN(s.data.basis.total)} mentions; ${o.total > s.data.basis.total ? `${fmtN(o.total - s.data.basis.total)} more have arrived since` : 'the count has changed since'}. <button type="button" class="link-btn" onClick=${() => run(true)}>Regenerate</button></p>` : null}` : null}
       <div style="display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 2px">
         ${s.data?.basis && s.data.basis.total !== o.total ? html`<span style="font-size: 12px; font-weight: 700; color: var(--label)">Now</span>` : null}
