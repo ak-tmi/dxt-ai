@@ -62,7 +62,7 @@ browser ──► node:http server (src/server)
 Mention storage is split for speed and memory: each row holds a compact record (all fields, text cut to a
 600-character preview) plus the full text and the compressed raw API item. The compact records live in an
 in-memory index sorted by time (about 2 KB per mention) that sync updates in place, so a period is a slice, not a
-database read. Full text is read only for keyword search (in SQLite), exports and an opened post
+database read. Full text is read only for keyword search (in SQLite, see *Text search index* below), exports and an opened post
 (`GET /api/mentions/:id`). When the mapping changes (`NORM_VERSION`), stored mentions are re-mapped locally from
 their raw items; only rows stored before raw items were kept need the period re-read from DXT360. Short AI tasks
 (peak paragraphs, the dashboard builder) use `OPENROUTER_FAST_MODEL` (default Haiku 5.5).
@@ -511,12 +511,34 @@ deploys started by hand). It deploys nothing by itself: create it from the Rende
   answers the platform's health check without the host check, access key or sign-in and reveals nothing.
 - **Sizing, measured locally (18 Dec 2026):** about 760 MB of memory and a 2.8 GB database for 357,000 mentions (the
   full 95 days kept).
+- **Text search index on a new or imported database:** the first start builds it in the background (about 2 min
+  for 357,000 posts on a Mac, longer on Render's disk; the log says `Search index ready (… s)`). The app answers
+  meanwhile and searches use the slower direct read until then. It adds about 1.5 GB to the database (2.8 → 4.3 GB).
 - **Moving local data to Render:** take a consistent copy (`sqlite3 data/app.db ".backup app.db"`), upload it to
   `/var/data/import/app.db` (scp over the service's SSH), run `sqlite3 import/app.db "PRAGMA quick_check"` there, then
   restart or deploy. At start the app makes a fast check of the copy (complete, has the posts table)
   and puts it in place (`src/server/dbimport.mjs`); the database it replaces is kept as `app.db.replaced-<time>`.
 - **Limits:** behind Render's proxy all visitors share the rate limits (`REQUEST_RATE_PER_MIN` is 1,500 there); settings made locally are in the local
   database and are not in the repo. The notes at the end of `render.yaml` list these.
+
+## Text search index
+
+Keyword search over a long period used to read every post row in it (21 s for "electric" over 90 days, 357,000
+posts), because each row also holds the post's JSON and original record. Post text is now also kept, lowercased, in
+an SQLite FTS5 table `search_fts` (trigram tokenizer, `detail=none`) with the post's id and time (`store.mjs`).
+
+- **Same matches as before:** any part of a word ("electric" finds "electricity"), case ignored in any script,
+  `*`/`?` wildcards and quoted phrases. Authors and titles are matched in the posts held in memory, not in the index.
+- **Kept current by triggers** on insert, change and delete of `mentions`, so sync, uploads, removal and pruning need
+  nothing extra. A change of DXT360 account empties it with the posts (`RESET_TABLES`).
+- **Built in the background:** posts stored before the index existed are added 500 at a time (`indexSearchBatch`,
+  progress in `kv` `searchIndexAt`; `searchIndex = ready` when done). Searches read the posts table until then.
+- **When it is used:** periods of 60,000 posts or more (about two weeks; `searchIndexFrom`). Shorter periods are
+  quicker to read directly. Measured: 90 days "electric" 21 s → 0.9 s; 30 days 9 s → 0.3 s; author search 26 s → 0.1 s.
+- **Size:** about 1.5 GB for 357,000 posts. The full-detail index (`detail=full`, about 0.2 s for any period) was
+  measured at +4.1 GB and not chosen.
+- **Rebuild:** `DROP TABLE search_fts; DELETE FROM kv WHERE k LIKE 'searchIndex%';` with the app stopped; the next
+  start recreates it and fills it in the background.
 
 ## Scaling it up
 

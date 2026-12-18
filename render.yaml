@@ -68,7 +68,9 @@ services:
     # Holds the SQLite database (mentions, tags, video transcripts, saved AI
     # summaries, settings made in Setup) and the session-signing secret. Without it
     # every deploy would start empty and re-read everything from DXT360.
-    # Measured locally (18 Dec 2026): 2.8 GB for 95 days and 357,000 mentions.
+    # Measured locally (18 Dec 2026): 2.8 GB for 95 days and 357,000 mentions, plus
+    # about 1.5 GB for the text search index (built in the background on first
+    # start; see README "Text search index"): about 4.3 GB in all.
     # The size can be raised later but never lowered. A service with a disk runs as
     # a single instance and has a short pause on each deploy.
     disk:
