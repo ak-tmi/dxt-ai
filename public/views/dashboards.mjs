@@ -460,7 +460,7 @@ export function DashboardNew() {
         <p style="margin: 0; max-width: 460px; font-size: 13px; line-height: 1.5; color: var(--muted)">Picking widgets for your objective and filling them with your data.</p>
         <span class="spinner" style="width: 22px; height: 22px"></span>
       </div>` : !spec ? html`<${Templates} onPick=${({ id, ...s }) => { setSpec(s); setRange(s.range); setFromTemplate(true); }} />` : html`
-        <div class="glass" style="border-radius: 22px; padding: 18px; display: flex; flex-direction: column; gap: 10px">
+        <div class="glass" style="border-radius: 22px; padding: 18px; display: flex; flex-direction: column; gap: 10px; position: relative; z-index: 3">
           <button type="button" class="link-btn" style="align-self: flex-start" onClick=${() => { if (fromTemplate || confirm('Leave this dashboard? It has not been saved, and building it again uses AI.')) setSpec(null); }}>← All templates</button>
           <label style="display: flex; flex-direction: column; gap: 4px; font-size: 12px; color: var(--muted)">Dashboard name
             <input type="text" value=${spec.title} maxlength="80" onInput=${(e) => setSpec({ ...spec, title: e.currentTarget.value })} style="height: 40px; padding: 0 12px; border-radius: 12px; border: 1px solid var(--border); background: var(--surface2); color: var(--text); font-family: var(--font-d); font-size: 18px; font-weight: 700" /></label>
