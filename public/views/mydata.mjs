@@ -253,24 +253,30 @@ function Detail({ m, q, tq, onClose, onNoise, onExclude, actions, rev, onSentime
 // Infinite scroll: load 25 mentions at a time and append as the user nears the end of the list.
 const PAGE = 25;
 function useInfinite(baseParams) {
-  const [st, set] = useState({ rows: [], page: 0, pages: 1, total: 0, startTotal: 0, counts: {}, sent: null, meta: null, loading: true, error: null });
+  const [st, set] = useState({ rows: [], page: 0, pages: 1, total: 0, startTotal: 0, counts: {}, sent: null, meta: null, loading: true, fresh: true, error: null });
   const gen = useRef(0);
   const busy = useRef(false);
+  const ctl = useRef(null);
   const load = async (page, reset) => {
     const g = gen.current;
     busy.current = true;
-    set((s) => ({ ...s, loading: true, error: null }));
+    ctl.current?.abort(); const c = new AbortController(); ctl.current = c;
+    // fresh: the first page for new filters, while the list on screen still shows the old ones.
+    set((s) => ({ ...s, loading: true, fresh: !!reset, error: null }));
     try {
-      const d = await api(`/api/mentions?${baseParams}&page=${page}&size=${PAGE}`);
+      const d = await api(`/api/mentions?${baseParams}&page=${page}&size=${PAGE}`, { signal: c.signal });
       if (g !== gen.current) return;
       set((s) => {
         const seen = new Set(reset ? [] : s.rows.map((r) => r.id));
-        return { rows: [...(reset ? [] : s.rows), ...d.mentions.filter((m) => !seen.has(m.id))], page: d.page, pages: d.pages, total: d.total, startTotal: reset ? d.total : s.startTotal, counts: d.channelCounts, sent: d.sentimentCounts, meta: d.meta, loading: false, error: null };
+        return { rows: [...(reset ? [] : s.rows), ...d.mentions.filter((m) => !seen.has(m.id))], page: d.page, pages: d.pages, total: d.total, startTotal: reset ? d.total : s.startTotal, counts: d.channelCounts, sent: d.sentimentCounts, meta: d.meta, loading: false, fresh: false, error: null };
       });
-    } catch (e) { if (g === gen.current) set((s) => ({ ...s, loading: false, error: e })); }
+    } catch (e) { if (g === gen.current && !c.signal.aborted) set((s) => ({ ...s, loading: false, fresh: false, error: e })); }
     finally { if (g === gen.current) busy.current = false; }
   };
   const reset = () => { gen.current++; busy.current = false; load(1, true); };
+  // Stops waiting for the page being read (the caller then changes the filters, which loads again).
+  const cancel = () => { gen.current++; busy.current = false; ctl.current?.abort(); set((s) => ({ ...s, loading: false, fresh: false })); };
+  useEffect(() => () => ctl.current?.abort(), []);
   useEffect(() => { reset(); }, [baseParams]);
   const stRef = useRef(st); stRef.current = st;
   const more = () => { const s = stRef.current; if (!busy.current && !s.error && s.page < s.pages) load(s.page + 1, false); };
@@ -286,7 +292,22 @@ function useInfinite(baseParams) {
   });
   // Put updated posts in place, without moving or reloading the list.
   const patch = (map) => set((s) => ({ ...s, rows: s.rows.map((r) => (map.has(r.id) ? { ...r, ...map.get(r.id) } : r)) }));
-  return { ...st, more, retry, reset, drop, patch };
+  return { ...st, more, retry, reset, cancel, drop, patch };
+}
+
+// Shown while a search reads the period: a long period can take a while on a large database, so the time so far
+// and a way out are on screen instead of the old list.
+function Searching({ q, range, onCancel }) {
+  const [secs, setSecs] = useState(0);
+  useEffect(() => { const t0 = Date.now(); const id = setInterval(() => setSecs(Math.floor((Date.now() - t0) / 1000)), 1000); return () => clearInterval(id); }, [q, range]);
+  return html`<div class="glass" role="status" aria-live="polite" style="display: flex; flex-wrap: wrap; align-items: center; gap: 12px 16px; padding: 18px 20px; border-radius: 18px">
+    <span class="spinner" aria-hidden="true"></span>
+    <div style="flex: 1; min-width: 200px">
+      <div style="font-weight: 700; overflow-wrap: anywhere">Searching for “${q}”…</div>
+      <div style="margin-top: 2px; font-size: 13px; color: var(--muted)">${secs ? `${secs} s` : 'Starting'}${secs >= 5 ? ' · a long period can take up to a minute' : ''}</div>
+    </div>
+    <button type="button" class="btn" onClick=${onCancel}>Cancel search</button>
+  </div>`;
 }
 
 // Re-observes whenever \`dep\` changes, so a load that leaves the marker on screen still triggers the next one.
@@ -642,7 +663,7 @@ export function MyData() {
       </div>
       <${SelectionBar} posts=${rows.filter((m) => sel.includes(m.id))} actions=${actions} onNoise=${noise} onExclude=${() => setExMany(rows.filter((m) => sel.includes(m.id)))} onClear=${() => setSel([])} />
 
-      ${error ? html`<${ErrorBox} error=${error} onRetry=${reload} />` : loading && !data ? html`<${Loading} />` : !rows.length ? html`<${Empty} title=${t.noData} body="Change the filters, the period or the campaigns." />` : view === 'gallery' ? html`<div style="display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 230px), 1fr)); gap: 14px">${rows.map((m) => html`<${GalleryCard} m=${m} q=${f.q} tq=${tagQ} on=${m.id === openId} onPick=${() => openPost(m.id === openId ? null : m.id)} checked=${sel.includes(m.id)} onCheck=${() => toggle(m.id)} onSentiment=${setSentFor} />`)}</div>` : rows.map((m) => {
+      ${error ? html`<${ErrorBox} error=${error} onRetry=${reload} />` : loading && inf.fresh && f.q ? html`<${Searching} q=${f.q} range=${range} onCancel=${() => { inf.cancel(); setQDraft(''); set({ q: '' }); }} />` : loading && !data ? html`<${Loading} />` : !rows.length ? html`<${Empty} title=${t.noData} body="Change the filters, the period or the campaigns." />` : view === 'gallery' ? html`<div style="display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 230px), 1fr)); gap: 14px">${rows.map((m) => html`<${GalleryCard} m=${m} q=${f.q} tq=${tagQ} on=${m.id === openId} onPick=${() => openPost(m.id === openId ? null : m.id)} checked=${sel.includes(m.id)} onCheck=${() => toggle(m.id)} onSentiment=${setSentFor} />`)}</div>` : rows.map((m) => {
         const tone = SENT_TONE[m.sentiment] || SENT_TONE.null;
         const camps = campsOf(m, campaigns);
         // Clicking a row (not one of its links, buttons or the checkbox) opens it in the detail panel.
@@ -686,7 +707,7 @@ export function MyData() {
         </article>`;
       })}
 
-      ${data && rows.length ? html`<${Sentinel} active=${inf.page < inf.pages && !inf.loading && !inf.error} dep=${rows.length} onVisible=${inf.more} />
+      ${data && rows.length && !(inf.loading && inf.fresh && f.q) ? html`<${Sentinel} active=${inf.page < inf.pages && !inf.loading && !inf.error} dep=${rows.length} onVisible=${inf.more} />
         <div role="status" style="display: flex; justify-content: center; align-items: center; gap: 10px; padding: 8px; font-size: 13px; color: var(--muted)">
           ${inf.loading ? html`<span class="spinner" aria-hidden="true" style="width: 16px; height: 16px"></span>Loading more…`
             : inf.error ? html`<span style="color: var(--neg-text)">Couldn't load more.</span><button type="button" class="btn btn-sm" onClick=${inf.retry}>Try again</button>`

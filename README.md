@@ -153,7 +153,7 @@ What the live API does (probed 26 Nov 2026), and why the sync works this way:
   for every campaign and, when a question names a campaign or a sentiment, the 25 matching posts with the true
   number that match (`questionFocus`), and it is told never to answer "none" from the sample alone.
 - **Plan quota** (Setup → Plan and quota). Messages held and active campaigns count against limits
-  (`QUOTA_MESSAGES` 2,400,000 and `QUOTA_CAMPAIGNS` 50 by default; editable in Setup). Comments read from
+  (`QUOTA_MESSAGES` 500,000 and `QUOTA_CAMPAIGNS` 50 by default; editable in Setup). Comments read from
   the platforms count as messages too, for as long as their post does (replies DXT360 collected are posts already, so
   they count once); when the quota is full no more are read. A message counts while it is shown: marking it as noise, excluding its account or removing its campaign returns quota at once. Removing a campaign is
   local (DXT360 is not changed): it is hidden everywhere and no longer collected, and restoring it re-reads only
@@ -548,6 +548,20 @@ The server is stateless apart from two swappable pieces, so it scales horizontal
 - `store.mjs` → Postgres (same method names) so exclusions and deletions are shared.
 - Rate limiter in `http.mjs` → the shared store too.
 - Move the sync into its own worker process (or a scheduled job) writing to Postgres, so web instances only read.
+
+## Future enhancements
+
+- **Fast search on Render (decided 18 Dec 2026: later).** On Render (1 CPU / 2 GB, network disk) a 90-day search for a
+  common word takes about 40 s through the text index (327 s without it); on a Mac it takes under 1 s. The index has
+  to read each match's text back to confirm it, and with 2 GB of memory little of the 4.3 GB database stays cached.
+  The app's database calls are synchronous, so the app answers nothing else meanwhile (a health check failed during
+  one such search). Measured options:
+  - a full-detail index (`detail=full`) without its own copy of the text: answers from the index alone (0.2–0.3 s on a
+    Mac), about +2.9 GB, fits the 10 GB disk; not yet measured on Render;
+  - the 2c-4g plan, so the current index stays cached (no code change);
+  - in both cases, searches in a worker thread so a slow one never holds up the app.
+  Until then My Data shows a "Searching…" panel with the time so far and **Cancel search**, which stops waiting and
+  clears the search; the server still finishes the query it started.
 
 ## Known assumptions — check against real data
 

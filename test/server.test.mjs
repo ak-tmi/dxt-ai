@@ -545,7 +545,7 @@ test('webhooks: signed deliveries, retries, test button, unsafe addresses refuse
 
 test('quota: deleting posts and removing a campaign return quota; a full quota pauses collection', async () => {
   const q0 = (await get('/api/quota')).j;
-  assert.equal(q0.messages.limit, 2_400_000); assert.equal(q0.campaigns.limit, 50);
+  assert.equal(q0.messages.limit, 500_000); assert.equal(q0.campaigns.limit, 50);
   assert.equal(q0.campaigns.used, (await get('/api/campaigns')).j.campaigns.length);
   assert.ok(q0.messages.used >= (await get('/api/mentions?range=7d&size=10')).j.total, 'every shown message counts');
   assert.equal(q0.messages.remaining, q0.messages.limit - q0.messages.used);
@@ -566,9 +566,9 @@ test('quota: deleting posts and removing a campaign return quota; a full quota p
   assert.ok(!after7.campaigns.some((c) => c.id === 103));
   assert.equal((await get('/api/mentions?range=7d&campaigns=103&size=10')).r.status, 400, 'it can no longer be selected');
   // The campaign limit is enforced on restore.
-  assert.equal((await post('/api/quota', { messages: 2_400_000, campaigns: q0.campaigns.used - 1 })).status, 200);
+  assert.equal((await post('/api/quota', { messages: 500_000, campaigns: q0.campaigns.used - 1 })).status, 200);
   assert.equal((await post('/api/campaigns/103/restore', {})).status, 400);
-  await post('/api/quota', { messages: 2_400_000, campaigns: 50 });
+  await post('/api/quota', { messages: 500_000, campaigns: 50 });
   const back = await (await post('/api/campaigns/103/restore', {})).json();
   assert.equal(back.quota.campaigns.used, q0.campaigns.used); assert.equal(back.quota.messages.used, q0.messages.used);
   for (let i = 0; i < 20 && !(await get('/api/overview?range=7d')).j.meta.complete; i++) await app.sync.run();
@@ -580,7 +580,7 @@ test('quota: deleting posts and removing a campaign return quota; a full quota p
   const freed = await (await post('/api/deleted', { ids: two })).json();
   assert.equal(freed.quota.messages.full, false, 'deleting frees space');
   await post('/api/deleted/restore', { ids: two });
-  await post('/api/quota', { messages: 2_400_000, campaigns: 50 });
+  await post('/api/quota', { messages: 500_000, campaigns: 50 });
   await new Promise((r) => setTimeout(r, 10));
   // Limits are validated, and changing them needs the app's own page.
   assert.equal((await post('/api/quota', { messages: 5, campaigns: 50 })).status, 400);

@@ -93,7 +93,7 @@ export function loadConfig(env = process.env) {
     commentBudgetUsd: Math.min(10000, Math.max(0, Number(env.COMMENT_BUDGET_USD ?? 2))),
     // Plan quota: messages held and active campaigns. Deleting posts or removing a campaign returns quota.
     // Defaults follow the CMU TOR minimums; both can be changed in Setup.
-    quotaMessages: Math.max(1000, Number(env.QUOTA_MESSAGES) || 2_400_000),
+    quotaMessages: Math.max(1000, Number(env.QUOTA_MESSAGES) || 500_000),
     quotaCampaigns: Math.max(1, Number(env.QUOTA_CAMPAIGNS) || 50),
     // Short dashboard answers (summary cards, peak paragraphs, the dashboard builder) skip the model's hidden
     // reasoning, which is most of their wait. AI_QUICK_ANSWERS=0 lets the model reason first again.
