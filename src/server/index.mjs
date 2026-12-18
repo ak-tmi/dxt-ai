@@ -59,6 +59,18 @@ export async function createServer({ env = appEnv(ROOT), secrets: injected, stor
       onNetError: (e) => log.warn('OpenRouter network error:', e.cause?.code || e.code || e.name, e.cause?.message || e.message) });
     const cache = createCache({ ttlMs: config.cacheTtlMs });
     const store = openStore(storeFile || path.join(DATA_DIR, 'app.db'), { retentionDays: config.retentionDays });
+    // Posts stored before the text search index existed are added to it in small steps, so the app keeps answering;
+    // searches read the posts table until it is done (store.mjs, indexSearchBatch).
+    if (!store.searchIndexStatus().ready) {
+      const t0 = Date.now();
+      const step = () => {
+        try {
+          if (store.indexSearchBatch(500)) { if (store.searchIndexStatus().ready) log.info(`Search index ready (${Math.round((Date.now() - t0) / 1000)} s)`); return; }
+          setTimeout(step, 25).unref?.();
+        } catch (e) { log.warn('search index:', e.message); }
+      };
+      setTimeout(step, 3000).unref?.();
+    }
     // The stored data came from another key (it was changed outside the app): nothing is read or collected until an
     // admin confirms the reset, or the old key is back.
     const held = keyChanged(store, secrets.DXT360_API_KEY);

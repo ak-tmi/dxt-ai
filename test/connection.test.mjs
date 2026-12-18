@@ -28,7 +28,7 @@ test('redaction: enough to recognise a key, never enough to use it', () => {
 
 test('every table is either removed or kept on purpose when the key changes', () => {
   const dir = tmp(), file = path.join(dir, 'a.db'); openStore(file).close();
-  const db = new DatabaseSync(file), all = db.prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%'").all().map((r) => r.name); db.close();
+  const db = new DatabaseSync(file), all = db.prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%' AND name NOT LIKE 'search_fts_%'").all().map((r) => r.name); db.close(); // search_fts_*: the text index's own internal tables
   assert.deepEqual(all.filter((t) => !RESET_TABLES.includes(t)).sort(), ['ai_usage', 'kv', 'report_templates'], 'a new table must be added to RESET_TABLES or here');
   fs.rmSync(dir, { recursive: true });
 });

@@ -24,11 +24,11 @@ export function videoLength(length, transcript) {
 const searchAuthor = (m) => `${m.author || ''} ${m.handle || ''}`.toLowerCase();
 
 // What a change of DXT360 account removes (see resetData); every other table and setting stays.
-export const RESET_TABLES = ['mentions', 'post_links', 'post_stats', 'live_metrics', 'comments', 'comment_runs', 'follows', 'post_checks', 'tags', 'image_tags', 'account_types',
+export const RESET_TABLES = ['search_fts', 'mentions', 'post_links', 'post_stats', 'live_metrics', 'comments', 'comment_runs', 'follows', 'post_checks', 'tags', 'image_tags', 'account_types',
   'video_transcripts', 'video_summaries', 'deleted', 'excluded', 'exports', 'ai_summaries', 'dashboards', 'reports', 'report_assets', 'report_revisions', 'api_keys', 'webhooks', 'webhook_deliveries'];
 const RESET_KV = ['coveredFrom', 'tailCursor', 'lastHead', 'backStopped', 'exhausted', 'linksIndexed', 'removedCampaigns', 'brandRoles', 'lemon8Last', 'lemon8Cursor', 'deckBegun', 'spikeHour'];
 
-export function openStore(file, { retentionDays = 30, now = () => Date.now() } = {}) {
+export function openStore(file, { retentionDays = 30, now = () => Date.now(), searchIndexFrom = 60_000 } = {}) {
   if (file !== ':memory:') fs.mkdirSync(path.dirname(file), { recursive: true, mode: 0o700 });
   const db = new DatabaseSync(file);
   db.exec(`
@@ -121,6 +121,33 @@ export function openStore(file, { retentionDays = 30, now = () => Date.now() } =
       }
     }
   }
+  // ---- Text search index. Every post's text, lowercased, in an FTS5 table with the trigram tokenizer, so a search
+  // for "electric" (which also finds "electricity") reads the index instead of every post in the period. The index
+  // keeps its own copy of the text with the post's id and time, so a search never reads the large post rows (their
+  // JSON and original record), which is what made it slow. detail=none keeps it small (about 1.5 GB for 357,000
+  // posts); the trigram LIKE is exact. Triggers keep it current on every insert, change and delete; posts stored
+  // before the index existed are added in the background (indexSearchBatch), and searches read the posts table
+  // until that is done. Writes to the posts table need the ulower function, so they go through the app.
+  let ftsReady = false;
+  const ftsOn = (() => {
+    try {
+      db.exec(`CREATE VIRTUAL TABLE IF NOT EXISTS search_fts USING fts5(id UNINDEXED, ts UNINDEXED, body, tokenize='trigram', detail=none);
+        CREATE TRIGGER IF NOT EXISTS search_fts_ai AFTER INSERT ON mentions BEGIN
+          DELETE FROM search_fts WHERE rowid = new.rowid;
+          INSERT INTO search_fts(rowid, id, ts, body) VALUES (new.rowid, new.id, new.ts, ${LOWER}(COALESCE(new.body, ''))); END;
+        CREATE TRIGGER IF NOT EXISTS search_fts_au AFTER UPDATE OF ts, body ON mentions WHEN old.ts IS NOT new.ts OR old.body IS NOT new.body BEGIN
+          DELETE FROM search_fts WHERE rowid = old.rowid;
+          INSERT INTO search_fts(rowid, id, ts, body) VALUES (new.rowid, new.id, new.ts, ${LOWER}(COALESCE(new.body, ''))); END;
+        CREATE TRIGGER IF NOT EXISTS search_fts_ad AFTER DELETE ON mentions BEGIN DELETE FROM search_fts WHERE rowid = old.rowid; END;`);
+      return true;
+    } catch { return false; } // SQLite without FTS5: searches read the posts table
+  })();
+  if (ftsOn) {
+    ftsReady = db.prepare("SELECT v FROM kv WHERE k = 'searchIndex'").get()?.v === 'ready';
+    if (!ftsReady && !db.prepare('SELECT 1 FROM mentions LIMIT 1').get()) { db.prepare("INSERT INTO kv (k, v) VALUES ('searchIndex', 'ready') ON CONFLICT(k) DO UPDATE SET v = excluded.v").run(); ftsReady = true; }
+  }
+  const ftsFill = ftsOn && db.prepare(`INSERT OR REPLACE INTO search_fts(rowid, id, ts, body)
+    SELECT rowid, id, ts, ${LOWER}(COALESCE(body, '')) FROM mentions WHERE rowid > ? ORDER BY rowid LIMIT ?`);
   // Which post a reply, quote or comment belongs to, as DXT360 links them (both are ids of mentions).
   const linkOf = (o) => {
     if (!o || o.__src || !o.uuid_s) return null;
@@ -167,7 +194,7 @@ export function openStore(file, { retentionDays = 30, now = () => Date.now() } =
 
   // In-memory index of compact records, newest first (items[i] has timestamp ts[i]); loaded on first use and
   // then kept up to date by upsert and prune, so reading a period never re-reads or re-parses the database.
-  let mem = null;
+  let mem = null, closed = false;
   let tagMem = null;
   let typeMem = null;
   // First position whose timestamp is older than `t` (binary search over the descending ts array).
@@ -217,7 +244,25 @@ export function openStore(file, { retentionDays = 30, now = () => Date.now() } =
       const ex = this.excludedKeys(), del = this.deletedIds(); if (!ex.size && !del.size) return items;
       return items.filter((m) => !del.has(m.id) && !(ex.size && ex.has(accountKey(m.channelId, m.author))));
     },
-    close: () => db.close(),
+    close: () => { closed = true; db.close(); },
+    // Adds up to `n` posts stored before the search index existed. Returns true once every post is in it (then
+    // searches use it). Called in small steps so the app keeps answering while a large database is indexed.
+    indexSearchBatch(n = 500) {
+      if (!ftsOn || ftsReady || closed) return true;
+      const after = Number(db.prepare("SELECT v FROM kv WHERE k = 'searchIndexAt'").get()?.v || 0);
+      const top = db.prepare('SELECT rowid r FROM mentions WHERE rowid > ? ORDER BY rowid LIMIT 1 OFFSET ?').get(after, n - 1)?.r;
+      const set = db.prepare('INSERT INTO kv (k, v) VALUES (?, ?) ON CONFLICT(k) DO UPDATE SET v = excluded.v');
+      db.exec('BEGIN');
+      try {
+        ftsFill.run(after, n);
+        if (top == null) { set.run('searchIndex', 'ready'); db.prepare("DELETE FROM kv WHERE k = 'searchIndexAt'").run(); }
+        else set.run('searchIndexAt', String(top));
+        db.exec('COMMIT');
+      } catch (e) { db.exec('ROLLBACK'); throw e; }
+      if (top == null) ftsReady = true;
+      return ftsReady;
+    },
+    searchIndexStatus: () => ({ available: ftsOn, ready: ftsReady }),
     // ---- starting again with another DXT360 account: everything collected from DXT360 or made from it goes, and so do
     // the API keys and webhooks, which would otherwise pass the new account's posts to whoever had the old one's.
     // Settings stay: credits used and limits, rules and prompts, report look and templates, account name, sign-in.
@@ -381,6 +426,16 @@ export function openStore(file, { retentionDays = 30, now = () => Date.now() } =
       if (!terms.length) return null;
       const tagged = scope === 'all' || scope === 'tags' ? this.tagSearch(query) : null;
       if (scope === 'tags') return tagged;
+      // The index finds a word across all stored posts and then keeps the period's, so it takes about 3 s for a common
+      // word whatever the period. Reading a short period directly is quicker (7 days, 27,000 posts: 0.1-0.9 s); a long
+      // one is not (90 days, 357,000 posts: 18-25 s), and once a period no longer fits in the disk cache (Render has
+      // 2 GB of memory) neither is 30 days. Measured on 357,000 posts: index from 60,000 posts in the period (about 2 weeks).
+      const inPeriod = mem ? firstOlder(mem.ts, ts) : db.prepare('SELECT COUNT(*) n FROM mentions WHERE ts >= ?').get(ts).n;
+      if (ftsReady && inPeriod >= searchIndexFrom) {
+        const ids = this.indexedSearch(ts, terms, scope);
+        if (tagged) for (const id of tagged) ids.add(id);
+        return ids;
+      }
       // Title and author have small lowercase columns; the full text is lowercased at query time (the ts index
       // narrows it to the period first), which avoids storing a second copy of every post.
       // Plain-letter terms use SQLite's LIKE on the text (fast, case-insensitive for A-Z); terms with other
@@ -411,6 +466,36 @@ export function openStore(file, { retentionDays = 30, now = () => Date.now() } =
       const where = parts.join(' OR ');
       const ids = new Set(db.prepare(`SELECT id FROM mentions WHERE ts >= ? AND (${where})`).all(ts, ...args).map((r) => r.id));
       if (tagged) for (const id of tagged) ids.add(id);
+      return ids;
+    },
+    // The search through the text index: authors and titles are matched in the posts kept in memory (they hold both
+    // in full), the text through the index, so neither reads the large post rows. Same matches as the search on the
+    // posts table: a plain term anywhere in the text, case ignored; * and ? as in termSource.
+    indexedSearch(ts, terms, scope) {
+      const ids = new Set();
+      {
+        const m = memLoad(), end = firstOlder(m.ts, ts);
+        const tests = terms.map((t) => (hasWildcard(t) ? ((re) => (s) => re.test(s))(new RegExp(termSource(t), 'iu')) : (s) => s.includes(t)));
+        for (let i = 0; i < end; i++) {
+          const x = m.items[i];
+          const author = scope !== 'mentions' ? `${x.author || ''} ${x.handle || ''}`.toLowerCase() : '';
+          const title = scope !== 'authors' && x.title ? x.title.toLowerCase() : '';
+          if (tests.some((f) => (author && f(author)) || (title && f(title)))) ids.add(x.id);
+        }
+      }
+      if (scope === 'authors') return ids;
+      const like = (s) => `%${s}%`;
+      for (const t of terms) {
+        let rows;
+        if (hasWildcard(t)) {
+          // The term's literal pieces narrow the posts through the index; the expression decides.
+          const lit = literalParts(t).filter((x) => !/[\\%_]/.test(x));
+          rows = db.prepare('SELECT id FROM search_fts WHERE body LIKE ? AND ts >= ? AND wmatch(body, ?)').all(lit.length ? like(lit.join('%')) : '%', ts, termSource(t));
+        } else if (/[\\%_]/.test(t)) {
+          rows = db.prepare('SELECT id FROM search_fts WHERE ts >= ? AND instr(body, ?) > 0').all(ts, t);
+        } else rows = db.prepare('SELECT id FROM search_fts WHERE body LIKE ? AND ts >= ?').all(like(t), ts);
+        for (const r of rows) ids.add(r.id);
+      }
       return ids;
     },
     // Posts whose AI tags (entity names or objects in the picture) hold a term as whole words: "car" finds the
