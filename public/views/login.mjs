@@ -2,9 +2,10 @@
 // All movement is CSS (styles.css, "Sign-in"), only moves and fades, and stops for people who ask for less motion.
 // With LOGIN_PREVIEW=1 the page shows the default user (and can fill it in), so a reviewer can get in.
 // With Google sign-in set up, "Sign in with Google" comes first; a refused Google sign-in comes back as ?google=<code>.
-// The username form then waits behind a link: a password manager that fills in and submits saved logins as the page
-// loads would otherwise sign the shared account straight back in after every sign-out (seen on 18 Dec 2026).
-import { html, api, pref, useState, useEffect } from '../lib.mjs';
+// The username form only signs in after a person has pressed a key, clicked or tapped on the page: a password manager
+// that fills in and submits saved logins as the page loads (scripted events, which the browser marks as not trusted)
+// signed the shared account straight back in after every sign-out (seen on 18 Dec 2026).
+import { html, api, pref, useState, useEffect, useRef } from '../lib.mjs';
 
 const ic = (d, size = 20) => html`<svg aria-hidden="true" width=${size} height=${size} viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">${d}</svg>`;
 const G = {
@@ -49,7 +50,14 @@ export function Login({ session, onSignedIn }) {
   const [username, setUsername] = useState(''), [password, setPassword] = useState('');
   const [busy, setBusy] = useState(false), [error, setError] = useState(null), [seen, setSeen] = useState(false);
   const g = session.google;
-  const [useForm, setUseForm] = useState(!g);
+  // Has a person done anything on this page yet? Only real input counts (isTrusted), never a script's.
+  const person = useRef(false);
+  useEffect(() => {
+    const on = (e) => { if (e.isTrusted) person.current = true; };
+    const kinds = ['pointerdown', 'keydown', 'click'];
+    kinds.forEach((k) => addEventListener(k, on, true));
+    return () => kinds.forEach((k) => removeEventListener(k, on, true));
+  }, []);
   // Set by Sign out, so the page can say so (once).
   const [signedOut] = useState(() => { const v = sessionStorage.getItem('dx-signed-out') === '1'; sessionStorage.removeItem('dx-signed-out'); return v; });
   // A refused Google sign-in: show why once, and take the code out of the address.
@@ -65,7 +73,8 @@ export function Login({ session, onSignedIn }) {
   const p = session.preview;
   const submit = async (e) => {
     e.preventDefault();
-    if (busy) return;
+    // A submit nobody made (a password manager's automatic one) is ignored; the person can still press Sign in.
+    if (busy || !person.current) return;
     setBusy(true); setError(null);
     try { await api('/api/login', { method: 'POST', body: { username, password } }); onSignedIn(); }
     catch (err) { setError({ text: err.status === 429 ? 'Too many tries. Wait a minute and try again.' : err.status === 401 ? 'That username or password is not right.' : err.message, at: Date.now() }); setBusy(false); }
@@ -81,17 +90,16 @@ export function Login({ session, onSignedIn }) {
         ${signedOut && !error ? html`<p role="status" class="login-note">You are signed out.</p>` : null}
         ${g ? html`<a class="btn login-google" href="/api/auth/google" onClick=${() => setBusy(true)}>${GLOGO}<span>Sign in with Google</span></a>
           ${error && !username ? html`<p role="alert" class="login-error" key=${error.at}>${error.text}</p>` : null}
-          ${useForm ? html`<div class="login-or"><span>or with a username</span></div>`
-            : html`<button type="button" class="login-alt" onClick=${() => { setUseForm(true); setError(null); }}>Sign in with a username instead</button>`}` : null}
-        ${!useForm ? null : session.ready === false ? html`<p role="alert" class="login-error">No account is set up yet. Add LOGIN_USER and LOGIN_PASSWORD to .env.local on the server, then restart the app.</p>` : html`
+          <div class="login-or"><span>or with a username</span></div>` : null}
+        ${session.ready === false ? html`<p role="alert" class="login-error">No account is set up yet. Add LOGIN_USER and LOGIN_PASSWORD to .env.local on the server, then restart the app.</p>` : html`
         <form onSubmit=${submit} aria-labelledby="login-h">
-          <label>Username<input name="username" autocomplete="username" autocapitalize="none" spellcheck="false" required autofocus=${!g} ref=${(el) => { if (el && g && !el.dataset.f) { el.dataset.f = '1'; el.focus(); } }} value=${username} onInput=${(e) => setUsername(e.currentTarget.value)} /></label>
+          <label>Username<input name="username" autocomplete="username" autocapitalize="none" spellcheck="false" required autofocus=${!g} value=${username} onInput=${(e) => setUsername(e.currentTarget.value)} /></label>
           <label>Password<span class="login-pass"><input name="password" type=${seen ? 'text' : 'password'} autocomplete="current-password" required value=${password} onInput=${(e) => setPassword(e.currentTarget.value)} />
             <button type="button" aria-label=${seen ? 'Hide password' : 'Show password'} aria-pressed=${seen} onClick=${() => setSeen(!seen)}>${ic(seen ? G.eyeOff : G.eye, 18)}</button></span></label>
           ${error && (!g || username) ? html`<p role="alert" class="login-error" key=${error.at}>${error.text}</p>` : null}
           <button class="btn btn-cta login-go" disabled=${busy}>${busy ? html`<span class="spinner" aria-hidden="true"></span>Signing in…` : 'Sign in'}</button>
         </form>`}
-        ${p && useForm ? html`<section class="login-preview" aria-label="Preview access">
+        ${p ? html`<section class="login-preview" aria-label="Preview access">
           <div><b>Preview access</b><div>Username <code>${p.username}</code> · Password <code>${p.password}</code></div></div>
           <button type="button" class="btn" onClick=${() => { setUsername(p.username); setPassword(p.password); setError(null); }}>Fill in</button>
         </section>` : null}
