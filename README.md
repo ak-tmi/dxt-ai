@@ -224,26 +224,23 @@ What the live API does (probed 26 Nov 2026), and why the sync works this way:
     coverage. Posts older than 95 days are skipped. Full, timely coverage needs a licensed data provider.
     robots.txt allowed these paths on that date; check Lemon8's terms before using this for a client.
 - **Download video** (`src/server/videodl.mjs`, in the same block of a post's detail panel). For a post with a video on
-  YouTube, TikTok, Instagram, Facebook or X: the app first reads from the platform what would be saved (title,
+  TikTok, Instagram, Facebook or X (not YouTube; see below): the app first reads from the platform what would be saved (title,
   length, quality, size when the platform gives it, file name) and shows it in a confirmation that also says the
   platform's terms may not allow downloading; **Download** then sends the file through the server as a normal
   browser download (nothing is kept on the server).
   - Uses [yt-dlp](https://github.com/yt-dlp/yt-dlp), the standalone build in `bin/yt-dlp` (not in git) or
     `YTDLP_PATH`. Locally: download `yt-dlp_macos` from the latest release into `bin/yt-dlp`, check it against the
     release's `SHA2-256SUMS` and `chmod +x` it. On Render the build command does the same with `yt-dlp_linux`.
-    YouTube needs a JavaScript runtime; the app's own Node is passed to yt-dlp.
-  - One file, no merging (no ffmpeg): mp4 at up to 1080 lines where the platform offers it whole. YouTube offers
-    only its 360p version as one file, so YouTube downloads are 360p.
-  - Only the video of a stored post on those five platforms' hosts, never an address from the browser; yt-dlp runs
+  - One file, no merging (no ffmpeg): mp4 at up to 1080 lines where the platform offers it whole.
+  - Only the video of a stored post on those four platforms' hosts, never an address from the browser; yt-dlp runs
     without a shell, ignores config files, stops at `VIDEO_DOWNLOAD_MAX_MB` (default 500) or after 15 minutes, and
     at most two downloads run at once. Downloading without the confirmation is refused.
-  - Tested 18 Dec 2026 on one recent post per platform: all five saved a valid mp4 (YouTube 1.8 MB, TikTok 5.5 MB,
-    Instagram 39 MB, Facebook 3.5 MB, X 3.1 MB). A removed video, or one the platform shows only to signed-in
+  - Tested 18 Dec 2026 on one recent post per platform: each saved a valid mp4 (TikTok 5.5 MB, Instagram 39 MB,
+    Facebook 3.5 MB, X 3.1 MB), locally and on Render. A removed video, or one the platform shows only to signed-in
     users, gives a plain message instead.
-  - **On Render, YouTube refuses** ("Sign in to confirm you're not a bot": YouTube blocks many data-centre
-    addresses); TikTok, Instagram, Facebook and X work there (checked 18 Dec 2026). YouTube downloads work from the
-    app on a computer at home or in the office. Getting round the block needs YouTube sign-in cookies or a
-    residential proxy; neither is set up.
+  - **No YouTube** (removed 18 Dec 2026): YouTube refused the Render server ("Sign in to confirm you're not a bot":
+    it blocks many data-centre addresses), so YouTube posts have no Download button and the server refuses their
+    videos. Bringing it back would need YouTube sign-in cookies or a residential proxy.
 - `node scripts/qc-video.mjs [--samples]` checks transcripts, summaries, the Video news page, costs and the
   Lemon8 posts against the database.
 

@@ -1,10 +1,10 @@
-// Video download: saves a post's video to the user's computer through yt-dlp (https://github.com/yt-dlp/yt-dlp), which
-// reads YouTube, TikTok, Instagram, Facebook and X. The program is not an npm package: it is the standalone build in
+// Video download: saves a post's video to the user's computer through yt-dlp (https://github.com/yt-dlp/yt-dlp), for
+// TikTok, Instagram, Facebook and X. Not YouTube (removed 18 Dec 2026): YouTube refuses the hosted server.
+// The program is not an npm package: it is the standalone build in
 // <project>/bin/yt-dlp (or YTDLP_PATH), fetched by hand locally and by the Render build command.
 //
-// - Only the video of a stored post, never an address sent by the browser, and only on the five platforms' hosts.
-// - One file, no merging (there is no ffmpeg here): mp4 when there is one, at most 1080 lines. For YouTube that is
-//   the 360p file YouTube still offers whole; its better qualities come as separate sound and picture.
+// - Only the video of a stored post, never an address sent by the browser, and only on those four platforms' hosts.
+// - One file, no merging (there is no ffmpeg here): mp4 when there is one, at most 1080 lines.
 // - yt-dlp is started without a shell, with its own config files ignored, and stopped when the browser goes away,
 //   when it takes too long or when the file passes the size limit.
 // - The platforms' terms may not allow downloading their videos; the confirmation in the app says so.
@@ -14,17 +14,16 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
-const HOSTS = /^(?:[\w-]+\.)*(?:youtube\.com|youtu\.be|tiktok\.com|instagram\.com|facebook\.com|fb\.watch|x\.com|twitter\.com|twimg\.com)$/i;
+const HOSTS = /^(?:[\w-]+\.)*(?:tiktok\.com|instagram\.com|facebook\.com|fb\.watch|x\.com|twitter\.com|twimg\.com)$/i;
 const FORMAT = 'best[ext=mp4][height<=1080]/best[height<=1080]/best[ext=mp4]/best';
-export const PLATFORM = { youtube: 'YouTube', tiktok: 'TikTok', instagram: 'Instagram', facebook: 'Facebook', file: 'X', x: 'X' };
+export const PLATFORM = { tiktok: 'TikTok', instagram: 'Instagram', facebook: 'Facebook', file: 'X', x: 'X' };
 
 // The address yt-dlp should read for a post's video, or null when the post has none it may fetch.
 export function downloadUrl(m) {
   const v = m?.media?.video;
-  if (!v) return null;
-  const u = v.kind === 'youtube' && /^[\w-]{6,20}$/.test(v.id || '') ? `https://www.youtube.com/watch?v=${v.id}`
-    // X: the video file on X's own video host (as for the video analysis), else the post.
-    : v.kind === 'file' ? (/^https:\/\/video\.twimg\.com\//.test(v.src || '') ? v.src : m.url) : (m.url || v.href);
+  if (!v || v.kind === 'youtube') return null;
+  const u = // X: the video file on X's own video host (as for the video analysis), else the post.
+    v.kind === 'file' ? (/^https:\/\/video\.twimg\.com\//.test(v.src || '') ? v.src : m.url) : (m.url || v.href);
   try {
     const x = new URL(String(u || '').replace(/^http:\/\//i, 'https://'));
     return x.protocol === 'https:' && HOSTS.test(x.hostname) ? x.href : null;
@@ -46,8 +45,7 @@ export function createVideoDownloads({ config = {}, log = console, bin: binOverr
     return null;
   };
   const args = (more) => ['--ignore-config', '--no-cache-dir', '--no-playlist', '--no-warnings', '--no-progress', '--socket-timeout', '30',
-    // YouTube needs a JavaScript runtime; the one running this app will do.
-    '--js-runtimes', `node:${process.execPath}`, ...more];
+    ...more];
   const infoCache = new Map(); // url -> { at, info }
   let running = 0;
 
@@ -124,8 +122,6 @@ export function createVideoDownloads({ config = {}, log = console, bin: binOverr
 // yt-dlp's error lines, shortened to what a user can act on.
 function readable(s) {
   const t = String(s || '').replace(/^ERROR:\s*/, '').replace(/\[[\w:]+\]\s*[\w-]+:\s*/, '').trim();
-  // YouTube refuses many data-centre servers (Render's included) with "Sign in to confirm you're not a bot".
-  if (/not a bot/i.test(t)) return 'YouTube refuses downloads to this server (it takes it for a bot). Download it from the app running on your own computer instead.';
   if (/removed|unavailable|not available|private/i.test(t)) return `The platform says the video is not available (${t.slice(0, 120)}).`;
   if (/log ?in|sign ?in|cookies|age/i.test(t)) return 'The platform only shows this video to signed-in users, so it cannot be downloaded here.';
   if (/max-filesize|larger than max/i.test(t)) return 'The video is larger than the download limit.';

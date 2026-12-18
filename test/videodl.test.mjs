@@ -8,8 +8,9 @@ import { downloadUrl, fileName, createVideoDownloads } from '../src/server/video
 
 const post = (video, url, extra = {}) => ({ id: 'abcdef0123456789', publishedAt: '2026-12-18T01:00:00Z', handle: '@some_brand', url, media: { video }, ...extra });
 
-test('video download: only a stored post\'s video on the five platforms, never another address', () => {
-  assert.equal(downloadUrl(post({ kind: 'youtube', id: 'dQw4w9WgXcQ' }, null)), 'https://www.youtube.com/watch?v=dQw4w9WgXcQ');
+test('video download: only a stored post\'s video on the four platforms, never YouTube or another address', () => {
+  assert.equal(downloadUrl(post({ kind: 'youtube', id: 'dQw4w9WgXcQ' }, 'https://www.youtube.com/watch?v=dQw4w9WgXcQ')), null, 'YouTube: removed');
+  assert.equal(downloadUrl(post({ kind: 'facebook' }, 'https://www.youtube.com/watch?v=dQw4w9WgXcQ')), null, 'a YouTube address under another platform');
   assert.equal(downloadUrl(post({ kind: 'tiktok' }, 'https://www.tiktok.com/@a/video/1')), 'https://www.tiktok.com/@a/video/1');
   assert.equal(downloadUrl(post({ kind: 'instagram' }, 'https://www.instagram.com/reel/X/')), 'https://www.instagram.com/reel/X/');
   assert.equal(downloadUrl(post({ kind: 'facebook' }, 'https://www.facebook.com/reel/1/')), 'https://www.facebook.com/reel/1/');
@@ -63,7 +64,5 @@ test('video download: describes the file, then streams it as an attachment; a re
     const bad = createVideoDownloads({ bin: fakeBin(fs.mkdtempSync(path.join(dir, 'b-')), { fail: true }), log: { info() {} } });
     const b = await bad.info(m);
     assert.equal(b.available, false); assert.match(b.reason, /not available/);
-    const bot = createVideoDownloads({ bin: (() => { const d2 = fs.mkdtempSync(path.join(dir, 'c-')); const p = path.join(d2, 'yt-dlp'); fs.writeFileSync(p, '#!/bin/sh\necho "ERROR: [youtube] x: Sign in to confirm you\u2019re not a bot. Use --cookies" >&2; exit 1\n', { mode: 0o755 }); return p; })(), log: { info() {} } });
-    assert.match((await bot.info(post({ kind: 'youtube', id: 'dQw4w9WgXcQ' }, null))).reason, /YouTube refuses downloads to this server/);
   } finally { fs.rmSync(dir, { recursive: true, force: true }); }
 });

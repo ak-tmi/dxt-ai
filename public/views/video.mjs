@@ -95,7 +95,7 @@ export function VideoAnalysis({ m }) {
   if (!kind) return null;
   const box = 'flex: none; border-radius: 16px; background: var(--surface2); border: 1px solid var(--border); padding: 14px; display: flex; flex-direction: column; gap: 10px; min-width: 0';
   if (!d) return html`<div style=${box}><${Loading} label="Checking the video" /></div>`;
-  if (!d.supported) return html`<div style=${`${box}; font-size: 12px; color: var(--muted)`}><div style=${LABEL}>What is said in the video</div>Not available for ${SITE[kind] || 'this platform'}: it does not give out the video file, so the sound cannot be analysed here. YouTube and X videos can.<${VideoDownload} m=${m} /></div>`;
+  if (!d.supported) return html`<div style=${`${box}; font-size: 12px; color: var(--muted)`}><div style=${LABEL}>What is said in the video</div>Not available for ${SITE[kind] || 'this platform'}: it does not give out the video file, so the sound cannot be analysed here. YouTube and X videos can.${kind !== 'youtube' ? html`<${VideoDownload} m=${m} />` : null}</div>`;
   const run = async (refresh) => {
     setBusy(true); setErr(null);
     try { setD(await api(`/api/ai/video/${encodeURIComponent(m.id)}`, { method: 'POST', body: { lang, refresh } })); } catch (e) { setErr(e.message); } finally { setBusy(false); }
@@ -106,7 +106,7 @@ export function VideoAnalysis({ m }) {
       <div style=${`${LABEL}; flex: 1`}>What is said in the video</div>
       ${a ? html`<span style="font-size: 11px; color: var(--label)">${[a.language, a.length].filter(Boolean).join(' · ')}</span>` : null}
     </div>
-    <${VideoDownload} m=${m} />
+    ${kind !== 'youtube' ? html`<${VideoDownload} m=${m} />` : null}
     ${busy ? html`<p role="status" style="margin: 0; font-size: 13px; color: var(--muted)"><span class="spinner" style="display: inline-block; vertical-align: -2px; width: 12px; height: 12px"></span> Listening to the video and writing it up. A few minutes of video take about half a minute.</p>`
     : !a ? html`
       ${d.error ? html`<p style="margin: 0; font-size: 12px; color: var(--muted)">An earlier try could not read this video. You can try again.</p>` : null}
