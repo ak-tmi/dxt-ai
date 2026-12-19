@@ -1034,3 +1034,23 @@ test('an AI summary shows numbers as 2.345 and 44,8%, and leaves years, quotes, 
     ['RM238,800', 'RM238.800'], ['Rp 2.5 billion, from 1.139M', 'Rp 2,5 billion, from 1,139M'], ['BYD had 4715 of 2045 mentions', 'BYD had 4.715 of 2.045 mentions'], ['BYD drew 2045 mentions', 'BYD drew 2.045 mentions']]) { assert.equal(summaryText(a), b); assert.equal(summaryText(b), b, 'the same when shown twice'); }
   for (const x of ['In 2026 and 2025', 'FSD 14.2 and v2.0', 'at 9.30 pm', '“1,063.7 km on 2026”', 'https://a.com/12345/x?y=1,234', 'BYD Sealion 8', '+6281234', 'In 2026 posts', 'the December 2026 mentions']) assert.equal(summaryText(x), x);
 });
+
+test('after a start, the last 8 days are read ahead in small steps, and other work runs in between', async () => {
+  const { warmSearch } = await import('../src/server/index.mjs');
+  const now = Date.parse('2026-12-19T00:00:00Z'), asked = [];
+  // One post at the newest second, one at the oldest second of the window, one just before it.
+  const posts = [now / 1000, now / 1000 + 1 - 8 * 86400, now / 1000 - 8 * 86400];
+  const store = { readThrough: (from, to) => { asked.push([from, to]); return posts.filter((t) => t >= from && t < to).length; } };
+  let turns = 0; const tick = setInterval(() => turns++, 1);
+  const n = await warmSearch(store, { now, log: { log() {}, warn() {} } }); clearInterval(tick);
+  assert.equal(n, 2, 'the window is read whole, and nothing older');
+  assert.ok(asked.every(([from, to]) => to - from <= 900) && asked.every(([from], i) => !i || asked[i - 1][0] === asked[i][1]), 'steps of a quarter of an hour without gaps');
+  assert.ok(turns > 100, 'the app can answer between the steps');
+  const s = openStore(':memory:', { now: () => now }); assert.equal(s.readThrough(0, now / 1000), 0); s.close(); assert.equal(s.readThrough(0, 1), 0, 'a closed store is left alone');
+});
+
+test('readouts: a phrase about the AI\'s sample is taken out and the sentence still reads', async () => {
+  const { plainVoice } = await import('../src/server/readout.mjs');
+  for (const [a, b] of [['It peaked. Among the posts we can see, JawaPos carried a story.', 'It peaked. JawaPos carried a story.'], ['In the posts we can see, MSN led.', 'MSN led.'], ['BYD led, in the posts we can see, by far.', 'BYD led, by far.'], ['MSN led in the posts we can see.', 'MSN led.'],
+    ['Among the posts around it were Thai ones about USD 12.9 billion.', 'Among the posts around it were Thai ones about USD 12.9 billion.']]) assert.equal(plainVoice(a), b);
+});

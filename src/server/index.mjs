@@ -41,6 +41,23 @@ const VENDOR = {
 const TYPES = { '.html': 'text/html; charset=utf-8', '.mjs': 'text/javascript; charset=utf-8', '.js': 'text/javascript; charset=utf-8',
   '.css': 'text/css; charset=utf-8', '.svg': 'image/svg+xml', '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.webp': 'image/webp', '.ico': 'image/x-icon', '.json': 'application/json' };
 
+// After a start the posts' text is not in the system's file cache yet, and the first search of the last 7 days read it
+// all from the disk in one go: about 5 s on Render (19 Dec 2026) in which nothing else was answered, long enough for
+// the health check to fail and the app to be restarted. So the last 8 days are read here first, newest first, a quarter
+// of an hour of posts at a time, with a pause after each so requests are answered in between.
+export function warmSearch(store, { now = Date.now(), days = 8, step = 900, log = console } = {}) {
+  const t0 = Date.now(), end = Math.ceil(now / 1000) + 1, first = end - days * 86400;
+  let to = end, posts = 0;
+  return new Promise((done) => {
+    const next = () => {
+      if (to <= first) { log.log(`  Search:             last ${days} days read ahead, ${posts} posts in ${((Date.now() - t0) / 1000).toFixed(1)} s`); return done(posts); }
+      try { posts += store.readThrough(Math.max(first, to - step), to); } catch (e) { log.warn(`  Search:             not read ahead (${e.message})`); return done(posts); }
+      to -= step; setTimeout(next, 5).unref?.();
+    };
+    next();
+  });
+}
+
 export async function createServer({ env = appEnv(ROOT), secrets: injected, storeFile, saveSecrets: save } = {}) {
   const config = loadConfig(env);
   let { values: secrets, sources } = injected || (await loadSecrets(ROOT, { env }));
@@ -277,7 +294,7 @@ if (isMain) {
     if (sources._fileError) console.warn(`  Warning: ${sources._fileError}`);
     // Read the stored posts into memory now rather than on the first page that needs them (about ten seconds for
     // 350,000 posts), so dashboards and the Setup panels open quickly after a restart.
-    setTimeout(() => { const t0 = Date.now(); try { app.store.mentionsSince(0); console.log(`  Posts in memory:    ready in ${((Date.now() - t0) / 1000).toFixed(1)} s`); } catch (e) { console.warn(`  Posts in memory:    not loaded (${e.message})`); } }, 100);
+    setTimeout(() => { const t0 = Date.now(); try { app.store.mentionsSince(0); console.log(`  Posts in memory:    ready in ${((Date.now() - t0) / 1000).toFixed(1)} s`); } catch (e) { console.warn(`  Posts in memory:    not loaded (${e.message})`); } warmSearch(app.store); }, 100);
     console.log(`  Sign-in:            ${!config.loginEnabled ? 'off (LOGIN=0)' : !app.sessions.ready ? 'NOT SET: add LOGIN_USER and LOGIN_PASSWORD to .env.local (see .env.example)' : `${config.loginPassword ? `user "${config.loginUser}"${config.loginPreview ? ', shown on the login page' : ''}` : 'no default user'}${config.adminPassword ? `, admin "${config.adminUser}"` : ' (also the admin)'}`}`);
     if (config.loginEnabled && config.loginPreview && !isLoopback(config.host)) console.warn('  Warning: this is not a local address and the login page shows the default user. Remove LOGIN_PREVIEW.');
     if (![sources.DXT360_USERNAME, sources.OPENROUTER_API_KEY].every(Boolean)) console.log('  Run `npm run setup` to add the missing keys.');

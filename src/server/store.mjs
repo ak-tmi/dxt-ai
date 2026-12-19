@@ -262,6 +262,9 @@ export function openStore(file, { retentionDays = 30, now = () => Date.now(), se
       if (top == null) ftsReady = true;
       return ftsReady;
     },
+    // Reads the text of the posts from `from` to `to` (seconds) and returns how many there were. Nothing is kept: it
+    // only brings them from the disk into the system's file cache, where a search of the period finds them quickly.
+    readThrough: (from, to) => (closed ? 0 : db.prepare('SELECT COUNT(*) n, SUM(LENGTH(body)) c FROM mentions WHERE ts >= ? AND ts < ?').get(from, to).n),
     searchIndexStatus: () => ({ available: ftsOn, ready: ftsReady }),
     // ---- starting again with another DXT360 account: everything collected from DXT360 or made from it goes, and so do
     // the API keys and webhooks, which would otherwise pass the new account's posts to whoever had the old one's.

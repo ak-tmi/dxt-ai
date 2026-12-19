@@ -155,8 +155,8 @@ export function parseStory(text) {
     const headline = clip(j.headline, 160), story = String(j.story || '').trim().slice(0, 700), why = String(j.why || '').trim().slice(0, 300);
     const watch = (Array.isArray(j.watch) ? j.watch : []).map((x) => String(x).trim().slice(0, 200)).filter(Boolean).slice(0, 2);
     // Links: a phrase that is really in the readout, with search words safe for the search box.
-    const links = parseLinks(j.links, [headline, story, why, ...watch].join(' '));
-    if (headline && story) return { headline, story, why, watch, links };
+    const out = { headline: plainVoice(headline), story: plainVoice(story), why: plainVoice(why), watch: watch.map(plainVoice) };
+    if (headline && story) return { ...out, links: parseLinks(j.links, [out.headline, out.story, out.why, ...out.watch].join(' ')) };
   } catch { /* below */ }
   return null;
 }
@@ -172,6 +172,9 @@ export function parseLinks(list, said) {
     sentiment: ['negative', 'positive'].includes(l?.sentiment) ? l.sentiment : null,
   })).filter((l) => l.text.length >= 3 && l.terms.length && said.includes(l.text)).slice(0, 4);
 }
+// "Among the posts we can see, …": the writer is told not to speak of its sample, and now and then still does.
+export const plainVoice = (t) => String(t || '').replace(/(^|[.!?]\s+|,\s+)?\b(?:among|in|from|across)\s+(?:the\s+)?(?:posts|items|mentions|coverage|sample)\s+(?:(?:that\s+)?(?:we|you|i)\s+can\s+see|(?:we|i)\s+(?:have|were given)|in\s+the\s+sample)\b(,?\s*)(\S)?/giu,
+  (_, before = '', after, next = '') => (before && !before.startsWith(',') || before === '' && next && /^,/.test(after) ? before + next.toUpperCase() : before + next)).replace(/ +(?=[.,!?](?:\s|$))/g, '');
 export const linkQuery = (l) => ({ q: l.terms.map((x) => (/\s/.test(x) ? `"${x}"` : x)).join(' '), ...(l.sentiment ? { sentiment: l.sentiment } : {}), sort: 'engagement' });
 // For text already written (a report's summary): pick the key phrases and their search words from the posts.
 export function linkPrompt({ texts, posts }) {
