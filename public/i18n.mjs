@@ -28,6 +28,7 @@ export const I18N = {
    "Which campaign is trending?",
    "Draft a daily report"
   ],
+  "suggMore": ["What is driving negative mentions?", "Which authors have the widest reach?", "How do our campaigns compare this week?", "What should we respond to first?"],
   "expand": "Open full view",
   "dashHome": "Home",
   "keyInf": "Key Influencers",
@@ -96,6 +97,7 @@ export const I18N = {
    "Kampanye mana yang sedang tren?",
    "Buat draf laporan harian"
   ],
+  "suggMore": ["Apa yang mendorong mention negatif?", "Penulis mana yang jangkauannya paling luas?", "Bagaimana perbandingan kampanye kita minggu ini?", "Apa yang perlu kita tanggapi lebih dulu?"],
   "expand": "Buka tampilan penuh",
   "dashHome": "Beranda",
   "keyInf": "Influencer Utama",
@@ -164,6 +166,7 @@ export const I18N = {
    "Kempen mana yang sedang trending?",
    "Draf laporan harian"
   ],
+  "suggMore": ["Apa yang mendorong sebutan negatif?", "Penulis mana yang paling luas jangkauannya?", "Bagaimana perbandingan kempen kita minggu ini?", "Apa yang perlu kita jawab dahulu?"],
   "expand": "Buka paparan penuh",
   "dashHome": "Laman Utama",
   "keyInf": "Pempengaruh Utama",
@@ -232,6 +235,7 @@ export const I18N = {
    "แคมเปญไหนกำลังเป็นกระแส",
    "ร่างรายงานประจำวัน"
   ],
+  "suggMore": ["อะไรทำให้เกิดการกล่าวถึงเชิงลบ", "ผู้เขียนคนไหนเข้าถึงคนได้มากที่สุด", "แคมเปญของเราเทียบกันเป็นอย่างไรในสัปดาห์นี้", "เราควรตอบเรื่องไหนก่อน"],
   "expand": "เปิดมุมมองเต็ม",
   "dashHome": "หน้าหลัก",
   "keyInf": "อินฟลูเอนเซอร์หลัก",

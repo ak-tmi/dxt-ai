@@ -1054,3 +1054,47 @@ test('readouts: a phrase about the AI\'s sample is taken out and the sentence st
   for (const [a, b] of [['It peaked. Among the posts we can see, JawaPos carried a story.', 'It peaked. JawaPos carried a story.'], ['In the posts we can see, MSN led.', 'MSN led.'], ['BYD led, in the posts we can see, by far.', 'BYD led, by far.'], ['MSN led in the posts we can see.', 'MSN led.'],
     ['Among the posts around it were Thai ones about USD 12.9 billion.', 'Among the posts around it were Thai ones about USD 12.9 billion.']]) assert.equal(plainVoice(a), b);
 });
+
+test('posts are loaded in steps, and posts added, changed or removed meanwhile come out right', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'dxt-')), file = path.join(dir, 'a.db'), base = 1_780_000_000;
+  // Several posts share a second, so the steps also have to split a second correctly.
+  const post = (i, over = {}) => ({ id: `p${i}`, channelId: 3, author: 'A', title: '', text: `t${i}`, sentiment: 'neutral', campaignIds: [1], metrics: {}, publishedAt: new Date((base + Math.floor(i / 7)) * 1000).toISOString(), ...over });
+  let s = openStore(file); for (let i = 0; i < 1000; i++) s.upsertMention(post(i)); s.close();
+  s = openStore(file);
+  let answered = 0, on = true; const turn = () => { if (on) { answered++; setImmediate(turn); } };
+  setImmediate(turn); const loading = s.loadInSteps(20); assert.ok(loading instanceof Promise);
+  await new Promise((r) => setImmediate(r));
+  s.upsertMention(post(2000)); s.upsertMention(post(999, { author: 'B' })); s.upsertMention(post(5, { author: 'B' }));
+  s.removeMentions(['p998', 'p100']); s.pruneMentions(base + 1);
+  assert.equal(await loading, true); on = false;
+  const got = s.mentionsSince(0); s.close();
+  s = openStore(file); const once = s.mentionsSince(0); s.close();
+  assert.equal(got.length, new Set(got.map((m) => m.id)).size, 'no post twice');
+  const sorted = (l) => l.map((m) => `${m.id} ${m.author}`).sort();
+  assert.deepEqual(sorted(got), sorted(once), 'the same as reading it all afterwards');
+  assert.ok(got.every((m, i) => !i || m.publishedAt <= got[i - 1].publishedAt), 'newest first');
+  assert.ok(answered > 5, 'other work ran in between');
+  // Read before it is done: the reader gets everything at once; closed before it is done: it stops quietly.
+  s = openStore(file); const l2 = s.loadInSteps(20); assert.equal(s.mentionsSince(0).length, once.length); assert.equal(await l2, true); s.close();
+  s = openStore(file); const l3 = s.loadInSteps(20); s.close(); assert.equal(await l3, false);
+  fs.rmSync(dir, { recursive: true });
+});
+
+test('readouts: the tone is counted, a rewrite is checked again, and what still does not hold is taken out', async () => {
+  const { toneOf, wordingIssues, settleClaims } = await import('../src/server/readout.mjs');
+  const posts = (p, n) => [...Array(p).fill({ sentiment: 'positive' }), ...Array(n).fill({ sentiment: 'negative' }), { sentiment: 'neutral' }];
+  const tone = toneOf(posts(1144, 437), 'BYD'); // the real week that was called "mixed"
+  assert.equal(tone.tone, 'favourable'); assert.equal(tone.in_words, 'positive outweighs negative about 2.6 to 1');
+  assert.equal(toneOf(posts(10, 9), 'x').tone, 'mixed'); assert.equal(toneOf(posts(2, 9), 'x').tone, 'unfavourable'); assert.equal(toneOf([{ sentiment: 'neutral' }], 'x'), null);
+  const bad = { headline: 'BYD drew mixed attention this week', story: 'A fire led the conversation. Chery plans new models.', why: 'It matters.', watch: [], links: [{ text: 'A fire' }, { text: 'Chery' }] };
+  assert.equal(wordingIssues(bad, tone).length, 1); assert.equal(wordingIssues(bad, toneOf(posts(5, 5), 'x')).length, 0);
+  // The rewrite brings a claim of its own: the second check finds it, and it is not shown.
+  let checks = 0;
+  const r = await settleClaims(bad, { tone, figuresOk: () => true, rewrite: async (g, f) => { assert.equal(f.length, 1); return { ...bad, headline: 'BYD was led by a fire' }; },
+    check: async () => (++checks === 1 ? [] : [{ text: 'BYD was led by a fire' }, { text: 'A fire led the conversation' }]) });
+  assert.equal(checks, 2); assert.equal(r.claims, 1); assert.equal(r.dropped, 2);
+  assert.ok(!/led/.test(JSON.stringify([r.got.headline, r.got.story]))); assert.deepEqual(r.got.links, [{ text: 'Chery' }]);
+  // Nothing wrong: one check, no rewrite.
+  const ok = await settleClaims({ headline: 'H', story: 'S.' }, { tone, figuresOk: () => true, check: async () => [], rewrite: async () => assert.fail('not needed') });
+  assert.equal(ok.got.headline, 'H');
+});

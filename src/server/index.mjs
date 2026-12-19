@@ -131,8 +131,13 @@ export async function createServer({ env = appEnv(ROOT), secrets: injected, stor
       onNew: (ms) => { tagger.kick(); checks.kick(); return hooks.onNewMentions(ms, notExcluded); } });
     const decks = createDecks({ store, ai, config, log });
     const api = createApi({ models, checks, decks, config, dxt, ai, store, cache, sync, log, hooks, gate, tagger, video, videoDl, videoNews, lemon8, engage, accounts, sessions, google, shared, uploads, connection: { secrets, sources, held, changeKey, reset } });
-    if (!held) { lemon8.schedule(); engage.schedule(); }
-    return { store, sync, hooks, tagger, checks, video, videoNews, lemon8, engage, accounts, sessions, uploads, api, held };
+    // The posts are read into memory in steps. Until that is done, requests for data wait for it and the scheduled jobs
+    // are not started, as each would otherwise read the rest in one go and leave the app unable to answer meanwhile.
+    const t0 = Date.now(), begin = () => { if (!held) { lemon8.schedule(); engage.schedule(); } };
+    const loading = store.loadInSteps();
+    if (!loading) begin();
+    const built = { loading: loading?.then((ok) => { built.loading = null; if (ok) log.info(`  Posts in memory:    ready in ${((Date.now() - t0) / 1000).toFixed(1)} s`); if (!store.closed()) begin(); }) || null };
+    return Object.assign(built, { store, sync, hooks, tagger, checks, video, videoNews, lemon8, engage, accounts, sessions, uploads, api, held });
   }
   let cur = null, resetting = null;
 
@@ -259,6 +264,7 @@ export async function createServer({ env = appEnv(ROOT), secrets: injected, stor
         const lim = aiLimit(ip);
         if (!lim.ok) { res.setHeader('Retry-After', String(lim.retryAfter)); throw new HttpError(429, 'Too many AI requests; wait a minute'); }
       }
+      if (cur.loading && !OPEN.has(url.pathname)) await cur.loading;
       await m.route.handler(req, res, { params: m.params, query: Object.fromEntries(url.searchParams), sources });
     } catch (e) {
       const status = e instanceof HttpError || (e.status >= 400 && e.status < 600) ? e.status : 500;
@@ -272,7 +278,7 @@ export async function createServer({ env = appEnv(ROOT), secrets: injected, stor
   server.requestTimeout = 180_000;
   server.headersTimeout = 20_000;
 
-  return { server, config, sources, get held() { return cur.held; },
+  return { server, config, sources, get held() { return cur.held; }, get loading() { return cur.loading; },
     get store() { return cur.store; }, get sync() { return cur.sync; }, get hooks() { return cur.hooks; }, get tagger() { return cur.tagger; }, get checks() { return cur.checks; },
     get video() { return cur.video; }, get videoNews() { return cur.videoNews; }, get lemon8() { return cur.lemon8; }, get engage() { return cur.engage; }, get accounts() { return cur.accounts; }, get sessions() { return cur.sessions; },
     close: () => new Promise((r) => { cur.lemon8.stop(); cur.engage.stop(); server.close(() => { cur.store.close(); r(); }); }) };
@@ -292,9 +298,7 @@ if (isMain) {
     console.log(`  DXT360 credentials: ${['DXT360_USERNAME', 'DXT360_PASSWORD', 'DXT360_API_KEY'].map(where).join(' / ')}`);
     console.log(`  OpenRouter key:     ${where('OPENROUTER_API_KEY')}   model: ${config.model}`);
     if (sources._fileError) console.warn(`  Warning: ${sources._fileError}`);
-    // Read the stored posts into memory now rather than on the first page that needs them (about ten seconds for
-    // 350,000 posts), so dashboards and the Setup panels open quickly after a restart.
-    setTimeout(() => { const t0 = Date.now(); try { app.store.mentionsSince(0); console.log(`  Posts in memory:    ready in ${((Date.now() - t0) / 1000).toFixed(1)} s`); } catch (e) { console.warn(`  Posts in memory:    not loaded (${e.message})`); } warmSearch(app.store); }, 100);
+    Promise.resolve(app.loading).then(() => warmSearch(app.store));
     console.log(`  Sign-in:            ${!config.loginEnabled ? 'off (LOGIN=0)' : !app.sessions.ready ? 'NOT SET: add LOGIN_USER and LOGIN_PASSWORD to .env.local (see .env.example)' : `${config.loginPassword ? `user "${config.loginUser}"${config.loginPreview ? ', shown on the login page' : ''}` : 'no default user'}${config.adminPassword ? `, admin "${config.adminUser}"` : ' (also the admin)'}`}`);
     if (config.loginEnabled && config.loginPreview && !isLoopback(config.host)) console.warn('  Warning: this is not a local address and the login page shows the default user. Remove LOGIN_PREVIEW.');
     if (![sources.DXT360_USERNAME, sources.OPENROUTER_API_KEY].every(Boolean)) console.log('  Run `npm run setup` to add the missing keys.');

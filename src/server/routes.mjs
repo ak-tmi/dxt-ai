@@ -19,7 +19,7 @@ import { registerPublicApi, ENDPOINTS, MAX_MESSAGES } from './publicapi.mjs';
 import { EVENTS as WEBHOOK_EVENTS, checkWebhookUrl } from './webhooks.mjs';
 import { createTranslator, TARGETS as TRANSLATE_TARGETS, MAX_CHARS as TRANSLATE_MAX_CHARS } from './translate.mjs';
 import { ENTITY_GROUPS, aggregateEntities, aggregateObjects } from './tagger.mjs';
-import { widgetFacts, compareFacts, entityFacts, postsFacts, previousFacts, unsupportedNumbers, dropSentences, readoutPrompt, parseReadout, storyPrompt, parseStory, checkPrompt, parseCheck, parseLinks, plainVoice, READOUT_PURPOSE, READOUT_VERSION } from './readout.mjs';
+import { widgetFacts, compareFacts, entityFacts, postsFacts, previousFacts, unsupportedNumbers, dropSentences, readoutPrompt, parseReadout, storyPrompt, parseStory, checkPrompt, parseCheck, settleClaims, toneOf, parseLinks, plainVoice, READOUT_PURPOSE, READOUT_VERSION } from './readout.mjs';
 import { RowError, MAX_ROWS } from './uploads.mjs';
 import { readTable, SheetError } from './sheets.mjs';
 import { WIDGETS, SCOPES, UNAVAILABLE, validateSpec, computeWidget, builderContext, dashboardTemplates, detectEvents, bucketSummary, detectSentimentEvents, sentimentDrivers, pointItems, pointContext } from './dashboards.mjs';
@@ -589,7 +589,7 @@ export function createApi({ models, checks, decks, config, dxt, ai, store, cache
   function summaryKey(kind, c, b) {
     const f = b.filters && typeof b.filters === 'object' ? b.filters : null;
     const params = {
-      kind, range: c.range, ...(kind === 'summary' ? { style: 'story-3' } : {}),
+      kind, range: c.range, ...(kind === 'summary' ? { style: 'story-5' } : {}),
       periodStart: zonedParts(new Date(rangeStart(c.range, config.tz) * 1000).toISOString(), config.tz).date,
       campaigns: c.ds.campaigns.map((x) => x.id).sort((a, x) => a - x),
       lang: v.lang(b.lang),
@@ -615,11 +615,14 @@ export function createApi({ models, checks, decks, config, dxt, ai, store, cache
     // Single-flight: two tabs asking at once make one generation.
     const out = await cache.wrap(`sum:${key}:${b.refresh ? Date.now() : ''}`, async () => {
       usage.guard();
+      const own = kind === 'summary' ? (await campaignsWithRoles()).find((x) => x.role === 'own' && c.items.some((m) => m.campaignIds.includes(x.id))) : null;
+      const tone = kind === 'summary' ? toneOf(own ? c.items.filter((m) => m.campaignIds.includes(own.id)) : c.items, own ? own.name : 'all monitored conversation') : null;
+      const context = tone ? `${c.context}\n<tone note="counted from all mentions; use this word for the tone">\n${JSON.stringify(tone)}\n</tone>` : c.context;
       const r2 = await ai.complete({
         model: modelFor(b.lang), maxTokens: 4000, quick: config.quickAnswers,
         messages: [
           { role: 'system', content: c.system },
-          { role: 'user', content: kind === 'summary' ? homeStoryAsk(c.context, langLine(b.lang)) : `${c.context}${b.focus === 'influencers' ? `\n<authors note="top authors by reach and by mentions, counted from all loaded mentions">\n${influencerContext(c.items)}\n</authors>` : ''}\n\n${langLine(b.lang)}\n${b.focus === 'influencers' ? 'Focus on who is shaping the conversation: the widest-reaching authors, the loudest critics, advocates, and anything that looks coordinated.' : ''} Summarise this monitoring period for a PR team. Reply with JSON only, no code fence, in this shape:\n{"headline": "one line, at most 12 words, the single most important finding", "summary": "one paragraph of 60 to 90 words: what drove volume, how sentiment splits and why, one thing to watch", "issues": ["three short topic labels, 2 to 6 words each"], "issueTerms": [["for the first issue: two or three distinctive names or short phrases, copied exactly as they are written in the posts, that would find the posts about it and few others; never a single common word such as a brand being monitored or a general term like price, launch or charging"], ["the same for the second issue"], ["the same for the third issue"]], "questions": ["three follow-up questions a PR analyst would ask the agent next, each under 14 words"]}\nQuote numbers exactly as given in <stats>. Only link a source to a story if the sample shows that source carrying it.` },
+          { role: 'user', content: kind === 'summary' ? homeStoryAsk(context, langLine(b.lang)) : `${c.context}${b.focus === 'influencers' ? `\n<authors note="top authors by reach and by mentions, counted from all loaded mentions">\n${influencerContext(c.items)}\n</authors>` : ''}\n\n${langLine(b.lang)}\n${b.focus === 'influencers' ? 'Focus on who is shaping the conversation: the widest-reaching authors, the loudest critics, advocates, and anything that looks coordinated.' : ''} Summarise this monitoring period for a PR team. Reply with JSON only, no code fence, in this shape:\n{"headline": "one line, at most 12 words, the single most important finding", "summary": "one paragraph of 60 to 90 words: what drove volume, how sentiment splits and why, one thing to watch", "issues": ["three short topic labels, 2 to 6 words each"], "issueTerms": [["for the first issue: two or three distinctive names or short phrases, copied exactly as they are written in the posts, that would find the posts about it and few others; never a single common word such as a brand being monitored or a general term like price, launch or charging"], ["the same for the second issue"], ["the same for the third issue"]], "questions": ["three follow-up questions a PR analyst would ask the agent next, each under 14 words"]}\nQuote numbers exactly as given in <stats>. Only link a source to a story if the sample shows that source carrying it.` },
         ],
       });
       await usage.record({ action: b.focus === 'influencers' ? 'influencers' : 'summary', model: r2.model, usage: r2.usage });
@@ -629,17 +632,14 @@ export function createApi({ models, checks, decks, config, dxt, ai, store, cache
       if (kind === 'summary' && got.story) {
         const ask = async (messages) => { const x = await ai.complete({ model: modelFor(b.lang), maxTokens: 4000, quick: config.quickAnswers, messages }); await usage.record({ action: 'summary', model: x.model, usage: x.usage }); return x; };
         const words = (g) => [g.headline, g.story, g.why, ...(g.watch || [])].join(' ');
-        const bad = unsupportedNumbers(words(got), c.context);
-        if (bad.length) { got.story = dropSentences(got.story, bad); got.why = dropSentences(got.why, bad); got.watch = got.watch.filter((w) => !unsupportedNumbers(w, c.context).length); if (unsupportedNumbers(got.headline, c.context).length) got.headline = ''; }
-        const chk = await ask(checkPrompt({ facts: c.context, readout: { headline: got.headline, story: got.story, why: got.why, watch: got.watch } }));
-        const flagged = parseCheck(chk.text) || [];
-        if (flagged.length) {
-          const fix = await ask([{ role: 'system', content: c.system }, { role: 'user', content: homeStoryAsk(c.context, langLine(b.lang)) }, { role: 'assistant', content: r2.text }, { role: 'user', content: `A fact check found these statements are not supported by the data you were given:\n${flagged.map((x) => `- "${x.text}": ${x.why}`).join('\n')}\nRewrite the reply so each one is removed or reworded to what the data supports. Keep the rest, and give 2 to 4 links again (each link's text must appear word for word in the new text). JSON only.` }]);
-          const g2 = parseSummary(fix.text);
-          if (g2.story && !unsupportedNumbers(words(g2), c.context).length) { got = g2; model = fix.model; }
-        }
+        const bad = unsupportedNumbers(words(got), context);
+        if (bad.length) { got.story = dropSentences(got.story, bad); got.why = dropSentences(got.why, bad); got.watch = got.watch.filter((w) => !unsupportedNumbers(w, context).length); if (unsupportedNumbers(got.headline, context).length) got.headline = ''; }
+        const r = await settleClaims(got, { tone, figuresOk: (g) => !unsupportedNumbers(words(g), context).length,
+          check: async (g) => parseCheck((await ask(checkPrompt({ facts: context, readout: { headline: g.headline, story: g.story, why: g.why, watch: g.watch } }))).text) || [],
+          rewrite: async (g, flagged) => { const fix = await ask([{ role: 'system', content: c.system }, { role: 'user', content: homeStoryAsk(context, langLine(b.lang)) }, { role: 'assistant', content: r2.text }, { role: 'user', content: rewriteAsk(flagged) }]); model = fix.model; const g2 = parseSummary(fix.text); return g2.story ? g2 : null; } });
+        got = r.got;
         got.text = got.story;
-        checked = { removed: bad.length, claims: flagged.length };
+        checked = { removed: bad.length, claims: r.claims, dropped: r.dropped };
         if (!got.headline && !got.story) throw new HttpError(502, 'The AI summary came back unusable; try again');
       }
       const body = { ...got, model, generatedAt: new Date().toISOString(), basis: { total: c.items.length, sample: c.sampleSize }, ...(checked ? { checked } : {}) };
@@ -835,6 +835,7 @@ export function createApi({ models, checks, decks, config, dxt, ai, store, cache
         title = 'Entities'; purpose = READOUT_PURPOSE.entities;
         if (!facts.posts_tagged) throw new HttpError(409, 'No posts in this period have been tagged by AI yet, so there is nothing to read out');
       }
+      if (story) { const own = (await campaignsWithRoles()).find((c) => c.role === 'own' && params.campaigns.includes(c.id)); const tone = toneOf(own ? items.filter((m) => m.campaignIds.includes(own.id)) : items, own ? own.name : 'all campaigns'); if (tone) facts = { ...facts, tone }; }
       return { facts, title, purpose };
     };
     if (b.facts) return sendJson(res, 200, await build());
@@ -868,20 +869,16 @@ export function createApi({ models, checks, decks, config, dxt, ai, store, cache
       }
       // The claim check (story style): a second pass lists statements the facts do not support; when it finds any,
       // the readout is rewritten once without them. The rewrite is kept only if its figures still pass.
-      let claims = 0;
+      let claims = 0, dropped = 0;
       if (story && got.story) {
-        const c = await ask(checkPrompt({ facts, readout: { headline: got.headline, story: got.story, why: got.why, watch: got.watch } }));
-        const flagged = parseCheck(c.text) || [];
-        claims = flagged.length;
-        if (claims) {
-          const fix = await ask([...messages, { role: 'assistant', content: JSON.stringify(got) }, { role: 'user', content: `A fact check found these statements are not supported by <facts>:\n${flagged.map((x) => `- "${x.text}": ${x.why}`).join('\n')}\nRewrite the readout so each one is removed or reworded to what <facts> supports. Keep the rest, and keep the links (each link's text must still appear word for word). JSON only.` }]);
-          const g3 = parse(fix.text);
-          if (g3 && !unsupportedNumbers(all(g3), facts).length) { got = g3; r1 = fix; } else log.warn('readout: the claim-check rewrite was not usable', { page, claims });
-        }
+        const r = await settleClaims(got, { tone: facts.tone, figuresOk: (g) => !unsupportedNumbers(all(g), facts).length,
+          check: async (g) => parseCheck((await ask(checkPrompt({ facts, readout: { headline: g.headline, story: g.story, why: g.why, watch: g.watch } }))).text) || [],
+          rewrite: async (g, flagged) => { const fix = await ask([...messages, { role: 'assistant', content: JSON.stringify(g) }, { role: 'user', content: rewriteAsk(flagged) }]); return parse(fix.text); } });
+        ({ got, claims, dropped } = r);
       }
       if (!(got.summary || got.story)) throw new HttpError(502, 'The AI readout used figures that are not in the data; try again');
       if (removed) log.warn('readout: dropped sentences with figures not in the data', { page, bad });
-      const body = { ...got, model: r1.model, generatedAt: new Date().toISOString(), basis: { total: items.length }, checked: { retried, removed, claims } };
+      const body = { ...got, model: r1.model, generatedAt: new Date().toISOString(), basis: { total: items.length }, checked: { retried, removed, claims, dropped } };
       // The fact sheet is kept with the readout (not sent to the page), so what it was written from can be checked.
       store.putSummary(key, 'readout', params, { ...body, facts });
       return body;
@@ -1487,20 +1484,21 @@ function influencerContext(items) {
 }
 
 // Pull the JSON object out of the model's reply; fall back to plain text if it is not valid.
+const rewriteAsk = (flagged) => `A fact check found these statements are not supported by the data you were given:\n${flagged.map((x) => `- "${x.text}": ${x.why}`).join('\n')}\nRewrite the reply so each one is removed or reworded to what the data supports, and add no new claim. Keep the rest, and give 2 to 4 links again (each link's text must appear word for word in the new text). JSON only.`;
 // Home's summary in the story style, for a marketing or communications executive.
 function homeStoryAsk(context, lang) {
-  return `${context}\n\n${lang}\nBrief a marketing or communications executive on this monitoring period. They have one minute and want the story, not a list of figures: what happened, what drove it, why it matters for the brand, and what to watch. Use at most 3 figures in the whole reply, in plain words where you can ("about one in eight mentions was negative"), each copied exactly from <stats> or a fair rounding of one. Name what drove the conversation through the posts in the sample: what was said, by whom, on which channel, and report what a post claims as its claim. The sample holds only some of the posts: never say "only", "no other", "none" or "all" about posts or issues. Do not judge intent, coordination or causes the data cannot show. Never mention AI, tagging, models, samples, data processing or how the figures were produced ("in the posts we can see", "in the sample", "the data shows"): write about the conversation itself. The figures in <stats> cover every campaign together, not one brand: when you give one, say whose it is (all monitored conversation, or a named campaign or brand). Judge the tone by positive and negative together: when you give the negative share, say how it compares with the positive, and do not call a standing "mixed" or "divided" when positive is about twice the negative or more. Only link a source to a story if the sample shows that source carrying it.
+  return `${context}\n\n${lang}\nBrief a marketing or communications executive on this monitoring period. They have one minute and want the story, not a list of figures: what happened, what drove it, why it matters for the brand, and what to watch. Use at most 3 figures in the whole reply, in plain words where you can ("about one in eight mentions was negative"), each copied exactly from <stats> or a fair rounding of one. Name what drove the conversation through the posts in the sample: what was said, by whom, on which channel, and report what a post claims as its claim ("said", "reported"), without adding a disclaimer such as "which is a claim, not a fact". The sample holds only some of the posts: never say "only", "no other", "none" or "all" about posts or issues. Do not judge intent, coordination or causes the data cannot show. Never mention AI, tagging, models, samples, data processing or how the figures were produced ("in the posts we can see", "in the sample", "the data shows"): write about the conversation itself. The figures in <stats> cover every campaign together, not one brand: when you give one, say whose it is (all monitored conversation, or a named campaign or brand). Judge the tone by positive and negative together: when you give the negative share, say how it compares with the positive, and do not call a standing "mixed" or "divided" when positive is about twice the negative or more. Only link a source to a story if the sample shows that source carrying it.
 Mark the 2 to 4 topics, events, products or issues in your reply that the reader will most want to see the posts for: for each, the exact phrase as it appears in your reply (2 to 6 words), 1 to 3 search words or short phrases copied from those posts' text (in their own language; a post matches when it contains ANY one of them, so each must be specific enough on its own; never a short or common word such as "vs", a country or "strike"; a brand name alone only when the phrase is about that brand as a whole), and the sentiment to show (negative, positive or any).
 Reply with JSON only, no code fence, in this shape:
-{"headline": "the story in one sentence, at most 14 words", "story": "2 or 3 sentences: what happened and what drove it", "why": "1 sentence: why it matters for the brand's reputation or position", "watch": ["1 or 2 short suggestions of what to watch, grounded in the data"], "links": [{"text": "exact phrase", "terms": ["search words"], "sentiment": "negative|positive|any"}], "issues": ["three short topic labels, 2 to 6 words each"], "issueTerms": [["for the first issue: two or three distinctive names or short phrases, copied exactly as they are written in the posts, that would find the posts about it and few others; never a single common word such as a brand being monitored or a general term like price, launch or charging"], ["the same for the second issue"], ["the same for the third issue"]], "questions": ["three follow-up questions a PR analyst would ask the agent next, each under 14 words"]}`;
+{"headline": "the story in one sentence, at most 14 words", "story": "2 or 3 sentences: what happened and what drove it", "why": "1 sentence: why it matters for the brand's reputation or position, worded as a possibility (could, may)", "watch": ["1 or 2 short suggestions of what to watch, grounded in the data"], "links": [{"text": "exact phrase", "terms": ["search words"], "sentiment": "negative|positive|any"}], "issues": ["three short topic labels, 2 to 6 words each"], "issueTerms": [["for the first issue: two or three distinctive names or short phrases, copied exactly as they are written in the posts, that would find the posts about it and few others; never a single common word such as a brand being monitored or a general term like price, launch or charging"], ["the same for the second issue"], ["the same for the third issue"]], "questions": ["seven different follow-up questions (what drives the tone, a named story, a comparison, a channel or author, a risk, an opportunity, a next step or draft to write) a PR analyst would ask the agent next, each under 14 words"]}`;
 }
 
 function parseSummary(text) {
   const str = (x, max) => (typeof x === 'string' ? x.trim().slice(0, max) : '');
   try {
     const j = JSON.parse(String(text).slice(String(text).indexOf('{'), String(text).lastIndexOf('}') + 1));
-    const list = (a, max) => (Array.isArray(a) ? a.map((x) => str(x, max)).filter(Boolean).slice(0, 3) : []);
-    const out = { headline: str(j.headline, 160), text: str(j.summary || j.story, 1200), issues: list(j.issues, 60), questions: list(j.questions, 140) };
+    const list = (a, max, n = 3) => (Array.isArray(a) ? a.map((x) => str(x, max)).filter(Boolean).slice(0, n) : []);
+    const out = { headline: str(j.headline, 160), text: str(j.summary || j.story, 1200), issues: list(j.issues, 60), questions: list(j.questions, 140, 7) };
     if (j.story) { // the story style (Home)
       Object.assign(out, { headline: plainVoice(out.headline), story: plainVoice(str(j.story, 1200)), why: plainVoice(str(j.why, 400)), watch: (Array.isArray(j.watch) ? j.watch : []).map((x) => plainVoice(str(x, 200))).filter(Boolean).slice(0, 2) });
       out.links = parseLinks(j.links, [out.headline, out.story, out.why, ...out.watch].join(' '));

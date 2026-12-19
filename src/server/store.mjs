@@ -203,14 +203,31 @@ export function openStore(file, { retentionDays = 30, now = () => Date.now(), se
     if (!mem) {
       // Built in full before it is published: if loading fails part-way, the next reader starts again instead of
       // working from a half-built index (which showed posts twice once new ones arrived).
-      const items = [], ts = [], idx = new Map();
-      for (const r of q.all.iterate()) { const m = withSentiment(JSON.parse(r.data)); items.push(m); ts.push(r.ts); idx.set(m.id, m); }
-      mem = { items, ts, idx };
+      try { while (!loadSome(5000)); } catch (e) { part = null; throw e; }
     }
     return mem;
   }
+  // The index while it is being built in steps (loadInSteps). Posts written or removed meanwhile are noted and put
+  // right at the end, as they may fall in a part that was read already.
+  let part = null;
+  function loadSome(n) {
+    part ||= { items: [], ts: [], idx: new Map(), at: Number.MAX_SAFE_INTEGER, row: Number.MAX_SAFE_INTEGER, changed: new Set(), before: -Infinity, sentVer };
+    const rows = q.some.all(part.at, part.at, part.row, n);
+    for (const r of rows) { const m = withSentiment(JSON.parse(r.data)); part.items.push(m); part.ts.push(r.ts); part.idx.set(m.id, m); part.at = r.ts; part.row = r.row; }
+    if (rows.length === n) return false;
+    const p = part; part = null;
+    if (p.changed.size || p.before > -Infinity) {
+      const items = [], ts = [];
+      for (let i = 0; i < p.items.length; i++) if (!p.changed.has(p.items[i].id) && p.ts[i] >= p.before) { items.push(p.items[i]); ts.push(p.ts[i]); } else p.idx.delete(p.items[i].id);
+      p.items = items; p.ts = ts;
+    }
+    if (p.sentVer !== sentVer) for (let i = 0; i < p.items.length; i++) { const m = withSentiment(p.items[i]); p.items[i] = m; p.idx.set(m.id, m); }
+    mem = { items: p.items, ts: p.ts, idx: p.idx };
+    for (const id of p.changed) { const r = q.one.get(id); if (r) memPut(JSON.parse(r.data), r.ts); }
+    return true;
+  }
   function memPut(m, t) {
-    if (!mem) return; // not loaded yet: it will read this row when it loads
+    if (!mem) { part?.changed.add(m.id); return; } // not loaded yet: it will read this row when it loads
     m = withSentiment(m);
     const old = mem.idx.get(m.id);
     if (old) {
@@ -233,7 +250,8 @@ export function openStore(file, { retentionDays = 30, now = () => Date.now(), se
       ON CONFLICT(id) DO UPDATE SET ts = excluded.ts, data = excluded.data, body = excluded.body, s_title = excluded.s_title, s_author = excluded.s_author, raw = COALESCE(excluded.raw, mentions.raw)`),
     get: db.prepare('SELECT data, body FROM mentions WHERE id = ?'),
     body: db.prepare('SELECT body FROM mentions WHERE id = ?'),
-    all: db.prepare('SELECT ts, data FROM mentions ORDER BY ts DESC'),
+    some: db.prepare('SELECT rowid row, ts, data FROM mentions WHERE ts <= ? AND (ts < ? OR rowid < ?) ORDER BY ts DESC, rowid DESC LIMIT ?'),
+    one: db.prepare('SELECT ts, data FROM mentions WHERE id = ?'),
     kvGet: db.prepare('SELECT v FROM kv WHERE k = ?'),
     kvSet: db.prepare('INSERT INTO kv (k, v) VALUES (?, ?) ON CONFLICT(k) DO UPDATE SET v = excluded.v'),
   };
@@ -245,6 +263,7 @@ export function openStore(file, { retentionDays = 30, now = () => Date.now(), se
       return items.filter((m) => !del.has(m.id) && !(ex.size && ex.has(accountKey(m.channelId, m.author))));
     },
     close: () => { closed = true; db.close(); },
+    closed: () => closed,
     // Adds up to `n` posts stored before the search index existed. Returns true once every post is in it (then
     // searches use it). Called in small steps so the app keeps answering while a large database is indexed.
     indexSearchBatch(n = 500) {
@@ -261,6 +280,20 @@ export function openStore(file, { retentionDays = 30, now = () => Date.now(), se
       } catch (e) { db.exec('ROLLBACK'); throw e; }
       if (top == null) ftsReady = true;
       return ftsReady;
+    },
+    // Loads the stored posts into memory in small steps with a pause after each, so the app keeps answering: in one go
+    // it took 51 s on Render (358,000 posts, 19 Dec 2026). Null when there is nothing left to wait for; otherwise a
+    // promise of whether it finished (false: the store was closed, or it failed and the next reader loads it).
+    loadInSteps(n = 250) {
+      if (mem || loadSome(n)) return null;
+      return new Promise((done) => {
+        const next = () => {
+          if (closed) return done(false);
+          try { if (mem || loadSome(n)) return done(true); } catch { part = null; return done(false); }
+          setImmediate(next);
+        };
+        setImmediate(next);
+      });
     },
     // Reads the text of the posts from `from` to `to` (seconds) and returns how many there were. Nothing is kept: it
     // only brings them from the disk into the system's file cache, where a search of the period finds them quickly.
@@ -405,6 +438,7 @@ export function openStore(file, { retentionDays = 30, now = () => Date.now(), se
       } catch (e) { db.exec('ROLLBACK'); throw e; }
       followMem = null; liveMem = null; readMem.clear(); commentMem = null; commentRev++;
       if (tagMem) for (const id of gone) tagMem.delete(id);
+      if (part) for (const id of gone) part.changed.add(id);
       if (mem) {
         const keep = [], ts = [];
         for (let i = 0; i < mem.items.length; i++) if (!gone.has(mem.items[i].id)) { keep.push(mem.items[i]); ts.push(mem.ts[i]); } else mem.idx.delete(mem.items[i].id);
@@ -418,6 +452,7 @@ export function openStore(file, { retentionDays = 30, now = () => Date.now(), se
         for (const [t, c] of [['post_links', 'id'], ['post_stats', 'post_id'], ['live_metrics', 'id'], ['comments', 'post_id'], ['comment_runs', 'post_id'], ['follows', 'id'], ['post_checks', 'id']]) db.exec(`DELETE FROM ${t} WHERE ${c} NOT IN (SELECT id FROM mentions)`);
         followMem = null; liveMem = null; readMem.clear(); commentMem = null; commentRev++;
       }
+      if (n && part) part.before = Math.max(part.before, beforeTs);
       if (n && mem) { const k = firstOlder(mem.ts, beforeTs); for (const x of mem.items.slice(k)) mem.idx.delete(x.id); mem.items.length = k; mem.ts.length = k; }
       return n;
     },
@@ -692,6 +727,7 @@ export function openStore(file, { retentionDays = 30, now = () => Date.now(), se
       db.prepare('INSERT INTO post_checks (job, id, ver, v, at) VALUES (?, ?, ?, ?, ?) ON CONFLICT(job, id) DO UPDATE SET ver = excluded.ver, v = excluded.v, at = excluded.at').run(job, id, ver, v === null ? null : JSON.stringify(v), now());
       all.set(id, { ver, v });
       if ((job === 'sentiment' || job === 'sentiment_manual') && mem) { const m = mem.idx.get(id); if (m) swap(m, withSentiment(m)); }
+      else if (job === 'sentiment' || job === 'sentiment_manual') part?.changed.add(id);
     },
     // Set the sentiment of posts by hand (null = automatic again). Kept apart from the post, so a re-sync from DXT360
     // does not undo it; removed with the rest of the data when the API key changes.

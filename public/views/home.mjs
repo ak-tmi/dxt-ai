@@ -11,7 +11,6 @@ const GREET = {
   MY: ['Selamat pagi', 'Selamat petang', 'Selamat malam'],
   TH: ['สวัสดีตอนเช้า', 'สวัสดีตอนบ่าย', 'สวัสดีตอนเย็น'],
 };
-const sparkIcon = html`<svg aria-hidden="true" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="color: var(--accent-text)"><path d="M12 3l1.9 5.1L19 10l-5.1 1.9L12 17l-1.9-5.1L5 10l5.1-1.9z"/><path d="M19 15v4M17 17h4"/></svg>`;
 
 const hourIn = (tz) => Number(new Intl.DateTimeFormat('en-GB', { timeZone: tz, hour: '2-digit', hourCycle: 'h23' }).format(new Date()));
 const hm = (iso, tz) => new Intl.DateTimeFormat('en-GB', { timeZone: tz, hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }).format(new Date(iso));
@@ -152,15 +151,12 @@ function SummaryCards({ campaignIds, range, o, ready }) {
   };
   useEffect(() => { if (aiOn && ready && o.total > 0) run(); }, [campaignIds.join(','), range, lang, ready, aiOn]);
   const sc = o.sentiment;
-  const qList = s.data?.questions?.length ? s.data.questions.map(summaryText) : t.sugg;
+  // Up to seven, which fills the card beside the summary; a shorter list is made up with standing questions.
+  const qList = [...new Set([...(s.data?.questions || []).map(summaryText), ...t.sugg, ...t.suggMore])].slice(0, 7);
   const chip = (dot, text) => html`<span style="display: inline-flex; align-items: center; gap: 6px; padding: 4px 12px; border-radius: 999px; background: var(--chip); font-size: 13px"><span aria-hidden="true" style=${`width: 8px; height: 8px; border-radius: 999px; background: ${dot}`}></span>${text}</span>`;
 
   return html`<div style="display: flex; flex-wrap: wrap; gap: 14px; align-items: stretch">
     <section class="glass" style="flex: 2 1 560px; min-width: 0; border-radius: 22px; padding: 20px; box-sizing: border-box; background: var(--hero); display: flex; flex-direction: column; gap: 12px">
-      <div style="display: flex; flex-wrap: wrap; align-items: center; gap: 8px; font-size: 13px; color: var(--muted)">
-        ${sparkIcon}
-        ${s.data ? html`<button type="button" class="icon-btn" aria-label="Regenerate summary" title="Regenerate summary" onClick=${() => run(true)} style="margin-left: auto"><svg aria-hidden="true" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 1 1-3-6.7L21 8M21 3v5h-5"/></svg></button>` : null}
-      </div>
       ${!aiOn ? html`<p style="margin: 0; font-size: 15px; line-height: 1.65; color: var(--muted)">Add an AI key with <code>npm run setup</code> to get an AI summary of this period.</p>`
         : !ready ? html`<p style="margin: 0; font-size: 15px; line-height: 1.65; color: var(--muted)">The summary is written once the mentions for this period have loaded.</p>`
         : s.loading ? html`<${Loading} label="Reading the mentions…" />`
@@ -172,7 +168,7 @@ function SummaryCards({ campaignIds, range, o, ready }) {
             <p style="margin: 0; font-size: 15px; line-height: 1.65; white-space: pre-wrap">${linkedText(s.data.story || s.data.text, L, used)}</p>
             ${s.data.why ? html`<p style="margin: 0; font-size: 15px; line-height: 1.65"><b>Why it matters.</b> ${linkedText(s.data.why, L, used)}</p>` : null}
             ${s.data.watch?.length ? html`<div style="font-size: 15px; line-height: 1.65"><b>Worth watching</b><ul style="margin: 2px 0 0; padding-left: 18px">${s.data.watch.map((w) => html`<li>${linkedText(w, L, used)}</li>`)}</ul></div>` : null}`; })()}
-          ${s.data.basis && s.data.basis.total !== o.total ? html`<p style="margin: 0; font-size: 12px; color: var(--muted)">Written from ${fmtN(s.data.basis.total)} mentions; ${o.total > s.data.basis.total ? `${fmtN(o.total - s.data.basis.total)} more have arrived since` : 'the count has changed since'}. <button type="button" class="link-btn" onClick=${() => run(true)}>Regenerate</button></p>` : null}` : null}
+          <p style="margin: 0; font-size: 12px; color: var(--muted)">${s.data.basis ? `Written from ${fmtN(s.data.basis.total)} mentions${s.data.basis.total === o.total ? '' : o.total > s.data.basis.total ? `; ${fmtN(o.total - s.data.basis.total)} more have arrived since` : '; the count has changed since'}. ` : null}<button type="button" class="link-btn" onClick=${() => run(true)}>Regenerate</button></p>` : null}
       <div style="display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 2px">
         ${s.data?.basis && s.data.basis.total !== o.total ? html`<span style="font-size: 12px; font-weight: 700; color: var(--label)">Now</span>` : null}
         <span style="padding: 4px 12px; border-radius: 999px; background: var(--chip); font-size: 13px"><strong style="font-weight: 700">${fmtN(o.total)}</strong> mentions${range === 'today' ? ' today' : ''}</span>
@@ -193,7 +189,7 @@ function SummaryCards({ campaignIds, range, o, ready }) {
         <h2 style="margin: 0; font-family: var(--font-d); font-weight: 700; font-size: 17px; letter-spacing: -0.02em">Dig deeper with the agent</h2>
       </div>
       <div style="font-size: 13px; color: var(--muted)">${s.data?.questions?.length ? 'Follow-up questions from this summary' : 'Suggested questions'}</div>
-      ${aiOn ? qList.slice(0, 3).map((q) => html`<button type="button" onClick=${() => openAgent(q)} style="min-height: 44px; padding: 10px 14px; border-radius: 14px; border: 1px solid var(--border); background: var(--surface); color: var(--text); font-size: 13px; text-align: left">${q}</button>`) : html`<p style="margin: 0; font-size: 13px; color: var(--muted)">Needs an AI key.</p>`}
+      ${aiOn ? html`<div style="flex: 1; display: flex; flex-direction: column; gap: 8px">${qList.map((q) => html`<button type="button" onClick=${() => openAgent(q)} style="flex: 1 1 44px; min-height: 44px; max-height: 68px; padding: 10px 14px; border-radius: 14px; border: 1px solid var(--border); background: var(--surface); color: var(--text); font-size: 13px; text-align: left">${q}</button>`)}</div>` : html`<p style="margin: 0; font-size: 13px; color: var(--muted)">Needs an AI key.</p>`}
       ${aiOn ? html`<button type="button" onClick=${() => openAgent()} style="margin-top: auto; min-height: 44px; padding: 10px 14px; border-radius: 14px; border: 1px dashed var(--accent-text); background: var(--cta-soft); color: var(--accent-text); font-size: 13px; font-weight: 600; text-align: left; display: flex; align-items: center; gap: 8px">
         <svg aria-hidden="true" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4z"/></svg>
         Write your own question</button>` : null}

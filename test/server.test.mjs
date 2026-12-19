@@ -827,7 +827,7 @@ test('dashboard readout: written from the dashboard\'s figures, invented figures
   assert.match(r.headline, new RegExp(kpi.toLocaleString('en-US')), 'the headline carries the widget figure');
   assert.ok(!/98,765/.test(r.summary), 'the invented figure is dropped');
   assert.match(r.summary, /mostly neutral/);
-  assert.deepEqual(r.checked, { retried: true, removed: 1, claims: 0 });
+  assert.deepEqual(r.checked, { retried: true, removed: 1, claims: 0, dropped: 0 });
   assert.equal(r.saved, false);
   const after = (await get('/api/usage')).j;
   assert.ok(after.spentUsd > before.spentUsd, 'both AI calls count against the credits');
@@ -862,7 +862,7 @@ test('Home summary: the story style, invented figures dropped, claims checked, l
   assert.equal(r.story, '[mock AI] People talked about the sample launch.', 'the sentence with a figure not in the data is dropped');
   assert.equal(r.text, r.story);
   assert.deepEqual(r.links, [{ text: 'the sample launch', terms: ['sample launch'], sentiment: null }]);
-  assert.deepEqual(r.checked, { removed: 1, claims: 0 });
+  assert.deepEqual(r.checked, { removed: 1, claims: 0, dropped: 0 });
   assert.ok(r.why && r.watch.length && r.issues.length && r.questions.length);
 });
 
